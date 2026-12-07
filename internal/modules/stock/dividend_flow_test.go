@@ -136,7 +136,7 @@ func TestMissingRecordDateRemainsInformational(t *testing.T) {
 		t.Fatal(err)
 	}
 	calls := rb.Sent()
-	if len(calls) != 2 || !strings.Contains(calls[1].Text(), "awaiting SSI update") || calls[1].Form["reply_markup"] != "" {
+	if len(calls) != 2 || !strings.Contains(calls[1].Text(), "awaiting update") || calls[1].Form["reply_markup"] != "" {
 		t.Fatalf("messages = %#v", calls)
 	}
 	keys, err := pending.List(context.Background(), pendingDividendPrefix)
@@ -317,7 +317,7 @@ func TestDividendCallbackUsesStoredEventAndCurrentHoldingOnce(t *testing.T) {
 	}
 }
 
-func TestStoredDueEventStillNotifiesWhenSSIOmitsIt(t *testing.T) {
+func TestStoredDueEventStillNotifiesWhenProviderOmitsIt(t *testing.T) {
 	now := time.Date(2026, 6, 25, 12, 0, 0, 0, saigonLocation)
 	s, store, pending, rb, _, _ := newDividendFlowState(t, nil)
 	seedDividendFlowPortfolio(t, store, now, 100)
@@ -344,7 +344,7 @@ func TestStoredDueEventStillNotifiesWhenSSIOmitsIt(t *testing.T) {
 	}
 }
 
-func TestStoredFutureEventStillNotifiesWhenSSIOmitsIt(t *testing.T) {
+func TestStoredFutureEventStillNotifiesWhenProviderOmitsIt(t *testing.T) {
 	now := time.Date(2026, 6, 25, 12, 0, 0, 0, saigonLocation)
 	s, store, pending, rb, _, _ := newDividendFlowState(t, nil)
 	seedDividendFlowPortfolio(t, store, now, 100)
@@ -517,7 +517,7 @@ func TestDividendCallbackRejectsPositionOpenedAfterRecordDate(t *testing.T) {
 
 func TestProviderFailureKeepsPortfolioAvailable(t *testing.T) {
 	s, store, _, rb, now, provider := newDividendFlowState(t, nil)
-	provider.err = errors.New("SSI unavailable")
+	provider.err = errors.New("provider unavailable")
 	seedDividendFlowPortfolio(t, store, now, 100)
 	if err := s.handleStats(context.Background(), rb.Bot, testutil.NewPrivateMessage(7, "/stock_portfolio")); err != nil {
 		t.Fatal(err)
@@ -537,4 +537,56 @@ func dividendCallbackUpdate(userID, chatID int64, messageID int, data string) *m
 			ID: messageID, Chat: models.Chat{ID: chatID, Type: models.ChatTypePrivate},
 		}},
 	}}
+}
+
+func TestEquivalentLegacyEventIsNotStoredAgainUnderNewID(t *testing.T) {
+	now := time.Date(2026, 6, 25, 12, 0, 0, 0, saigonLocation)
+	recordDate := startOfSaigonDay(now).AddDate(0, 0, 2)
+	event := cashDividendEvent(now, recordDate)
+	event.ProviderID = "vnd-126355"
+	s, store, _, rb, _, _ := newDividendFlowState(t, []DividendEvent{event})
+	seedDividendFlowPortfolio(t, store, now, 100)
+	p, _ := LoadPortfolio(context.Background(), store, 7, now.UnixMilli())
+	legacy := dividendRecordFromEvent(event)
+	legacy.ExDate = startOfSaigonDay(event.ExDate).Add(9 * time.Hour).UnixMilli()
+	legacy.Processed = true
+	p.Dividends["TCB"] = map[string]DividendRecord{"2612974": legacy}
+	if err := SavePortfolio(context.Background(), store, 7, p); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.handleStats(context.Background(), rb.Bot, testutil.NewPrivateMessage(7, "/stock_portfolio")); err != nil {
+		t.Fatal(err)
+	}
+	if calls := rb.Sent(); len(calls) != 1 {
+		t.Fatalf("messages = %#v, want only the portfolio", calls)
+	}
+	p, _ = LoadPortfolio(context.Background(), store, 7, now.UnixMilli())
+	if _, stored := p.Dividends["TCB"][event.ProviderID]; stored || len(p.Dividends["TCB"]) != 1 {
+		t.Fatalf("dividends = %+v", p.Dividends["TCB"])
+	}
+}
+
+func TestDifferentAmountOnSameDayIsStoredSeparately(t *testing.T) {
+	now := time.Date(2026, 6, 25, 12, 0, 0, 0, saigonLocation)
+	event := cashDividendEvent(now, startOfSaigonDay(now).AddDate(0, 0, 2))
+	event.ProviderID = "vnd-126355"
+	s, store, _, rb, _, _ := newDividendFlowState(t, []DividendEvent{event})
+	seedDividendFlowPortfolio(t, store, now, 100)
+	p, _ := LoadPortfolio(context.Background(), store, 7, now.UnixMilli())
+	other := dividendRecordFromEvent(event)
+	other.VNDPerShare = 500
+	other.Processed = true
+	p.Dividends["TCB"] = map[string]DividendRecord{"2612974": other}
+	if err := SavePortfolio(context.Background(), store, 7, p); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.handleStats(context.Background(), rb.Bot, testutil.NewPrivateMessage(7, "/stock_portfolio")); err != nil {
+		t.Fatal(err)
+	}
+	p, _ = LoadPortfolio(context.Background(), store, 7, now.UnixMilli())
+	if _, stored := p.Dividends["TCB"][event.ProviderID]; !stored {
+		t.Fatalf("dividends = %+v", p.Dividends["TCB"])
+	}
 }

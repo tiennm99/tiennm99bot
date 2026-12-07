@@ -26,8 +26,8 @@ type AssetPosition struct {
 	OpenedAt int64   `json:"openedAt,omitempty" bson:"openedAt,omitempty"`
 }
 
-// DividendRecord is one normalized SSI event in a user's retained history.
-// The raw SSI event ID is the containing map key.
+// DividendRecord is one normalized provider event in a user's retained
+// history. The provider event ID is the containing map key.
 type DividendRecord struct {
 	Kind        DividendKind `json:"kind" bson:"kind"`
 	PublishedAt int64        `json:"publishedAt" bson:"publishedAt"`
@@ -46,7 +46,7 @@ type DividendRecord struct {
 }
 
 // Portfolio is one user's persisted paper account. Assets holds only open
-// positions, and Dividends maps ticker to SSI event ID to retained history,
+// positions, and Dividends maps ticker to provider event ID to retained history,
 // which outlives a closed position until it ages out.
 type Portfolio struct {
 	VND       float64                              `json:"vnd" bson:"vnd"`
@@ -137,7 +137,7 @@ func (p Portfolio) Validate() error {
 			return fmt.Errorf("stock: invalid dividend ticker %q", symbol)
 		}
 		for eventID, event := range events {
-			if !ssiProviderIDPattern.MatchString(eventID) || !event.valid() {
+			if !dividendEventIDPattern.MatchString(eventID) || !event.valid() {
 				return fmt.Errorf("stock: invalid dividend event %q for %s", eventID, symbol)
 			}
 		}

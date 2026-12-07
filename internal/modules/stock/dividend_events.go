@@ -2,8 +2,20 @@ package stock
 
 import (
 	"context"
+	"regexp"
 	"time"
 )
+
+var saigonLocation = time.FixedZone("Asia/Saigon", 7*60*60)
+
+// dividendEventIDPattern bounds the provider event IDs used as storage map keys
+// and in callback data.
+var dividendEventIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+func startOfSaigonDay(value time.Time) time.Time {
+	local := value.In(saigonLocation)
+	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, saigonLocation)
+}
 
 // DividendEventProvider returns normalized dividend events up to through. An
 // implementation may include a bounded overlap before after when its source

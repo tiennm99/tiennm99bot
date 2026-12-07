@@ -11,9 +11,9 @@ import (
 	"github.com/tiennm99/tiennm99bot/internal/testutil"
 )
 
-type stockEventProviderFunc func(context.Context, string, time.Time, time.Time) ([]SSIStockEvent, error)
+type stockEventProviderFunc func(context.Context, string, time.Time, time.Time) ([]StockEvent, error)
 
-func (f stockEventProviderFunc) FetchStockEvents(ctx context.Context, symbol string, after, through time.Time) ([]SSIStockEvent, error) {
+func (f stockEventProviderFunc) FetchStockEvents(ctx context.Context, symbol string, after, through time.Time) ([]StockEvent, error) {
 	return f(ctx, symbol, after, through)
 }
 
@@ -23,7 +23,7 @@ func TestStockEventsCommandRegistration(t *testing.T) {
 		if command.Name != "stock_events" {
 			continue
 		}
-		if command.Parameters != "<ticker> [days]" || command.Description != "Show SSI corporate actions for a VN stock" {
+		if command.Parameters != "<ticker> [days]" || command.Description != "Show corporate actions for a VN stock" {
 			t.Fatalf("stock_events metadata = params %q description %q", command.Parameters, command.Description)
 		}
 		return
@@ -36,14 +36,14 @@ func TestHandleStockEventsDefaultWindowAndSenderless(t *testing.T) {
 	called := false
 	s := &state{
 		nowFn: func() time.Time { return now },
-		events: stockEventProviderFunc(func(_ context.Context, symbol string, after, through time.Time) ([]SSIStockEvent, error) {
+		events: stockEventProviderFunc(func(_ context.Context, symbol string, after, through time.Time) ([]StockEvent, error) {
 			called = true
 			if symbol != "TCB" || !through.Equal(now) || !after.Equal(now.Add(-30*24*time.Hour)) {
 				t.Errorf("provider args = %q, %v, %v", symbol, after, through)
 			}
-			return []SSIStockEvent{{
-				CorID: "meeting-1", Symbol: "TCB", EventListCode: "AGM", EventName: "Annual meeting",
-				EventTitle: "Shareholder meeting", PublicDate: "23/07/2026 14:30:00", SourceURL: "https://ssi.example/event",
+			return []StockEvent{{
+				ID: "1.VN", Symbol: "TCB", Type: "MEETING", TypeDesc: "Annual meeting",
+				Note: "Shareholder meeting", DisclosureDate: "23/07/2026", SourceURL: "https://vndirect.example/event",
 			}}, nil
 		}),
 	}
@@ -54,16 +54,16 @@ func TestHandleStockEventsDefaultWindowAndSenderless(t *testing.T) {
 	if !called {
 		t.Fatal("provider was not called")
 	}
-	rb.AssertSentText(t, "TCB SSI event · AGM")
-	rb.AssertSentText(t, "Name: Annual meeting")
-	rb.AssertSentText(t, "SSI event: meeting-1")
+	rb.AssertSentText(t, "TCB event · MEETING")
+	rb.AssertSentText(t, "Type: Annual meeting")
+	rb.AssertSentText(t, "VNDirect event: 1.VN")
 }
 
 func TestHandleStockEventsExplicitWindowAndValidation(t *testing.T) {
 	now := time.Date(2026, 7, 23, 15, 30, 0, 0, saigonLocation)
 	s := &state{
 		nowFn: func() time.Time { return now },
-		events: stockEventProviderFunc(func(_ context.Context, _ string, after, through time.Time) ([]SSIStockEvent, error) {
+		events: stockEventProviderFunc(func(_ context.Context, _ string, after, through time.Time) ([]StockEvent, error) {
 			if !after.Equal(now.Add(-7*24*time.Hour)) || !through.Equal(now) {
 				t.Fatalf("window = %v..%v", after, through)
 			}
@@ -97,7 +97,7 @@ func TestHandleStockEventsExplicitWindowAndValidation(t *testing.T) {
 
 func TestHandleStockEventsProviderError(t *testing.T) {
 	s := &state{
-		events: stockEventProviderFunc(func(context.Context, string, time.Time, time.Time) ([]SSIStockEvent, error) {
+		events: stockEventProviderFunc(func(context.Context, string, time.Time, time.Time) ([]StockEvent, error) {
 			return nil, errors.New("upstream unavailable")
 		}),
 	}
@@ -110,19 +110,19 @@ func TestHandleStockEventsProviderError(t *testing.T) {
 
 func TestStockEventFormattingAndChunking(t *testing.T) {
 	unicodeTitle := strings.Repeat("ổ", stockEventTitleLimit+50)
-	block := formatStockEvent(SSIStockEvent{
-		CorID: "event-1", Symbol: "TCB", EventListCode: "ISS", EventName: "Issue",
-		EventTitle: unicodeTitle, EventDescription: "Raw API description", Value: "1500.25", Ratio: "0.125",
-		PublicDate: "20/07/2026 10:00:00", ExrightDate: "malformed-but-displayed", RecordDate: "22/07/2026",
-		IssueDate: "30/07/2026", SourceURL: "https://ssi.example/event-1",
+	block := formatStockEvent(StockEvent{
+		ID: "event-1.VN", Symbol: "TCB", Type: "STOCKDIV", TypeDesc: "Share dividend",
+		Note: unicodeTitle, Dividend: "1500.25", Ratio: "12.5",
+		DisclosureDate: "20/07/2026", EffectiveDate: "malformed-but-displayed", ExpiredDate: "22/07/2026",
+		ActualDate: "30/07/2026", SourceURL: "https://vndirect.example/event-1",
 	})
-	if !strings.Contains(block, "Title: "+strings.Repeat("ổ", stockEventTitleLimit-1)+"…") {
-		t.Fatal("title was not truncated rune-safely")
+	if !strings.Contains(block, "Note: "+strings.Repeat("ổ", stockEventTitleLimit-1)+"…") {
+		t.Fatal("note was not truncated rune-safely")
 	}
 	for _, expected := range []string{
-		"Description: Raw API description", "Value: 1500.25", "Ratio: 0.125",
-		"Published: 20/07/2026 10:00:00", "Ex-right: malformed-but-displayed", "Record: 22/07/2026",
-		"Issue/payment: 30/07/2026", "Source: https://ssi.example/event-1",
+		"TCB event · STOCKDIV", "Type: Share dividend", "Dividend: 1500.25", "Ratio: 12.5",
+		"Disclosed: 20/07/2026", "Effective: malformed-but-displayed", "Expires: 22/07/2026",
+		"Actual: 30/07/2026", "VNDirect event: event-1.VN", "Source: https://vndirect.example/event-1",
 	} {
 		if !strings.Contains(block, expected) {
 			t.Errorf("block missing %q: %q", expected, block)

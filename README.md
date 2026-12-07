@@ -67,12 +67,12 @@ the full edge-case list.
 
 ### Stock corporate events
 
-`/stock_events <ticker> [days]` lists SSI iBoard corporate actions for a VN
-stock without reading or changing a portfolio. The lookback defaults to 30
-days; `days` must be a whole number from 1 to 90. Results are returned in
-chronological order, split into Telegram-safe chunks when needed, and show the
-raw SSI corporate-action details. The feature is best-effort because SSI's API
-is undocumented.
+`/stock_events <ticker> [days]` lists VNDirect corporate actions for a VN
+stock, by disclosure date, without reading or changing a portfolio. The
+lookback defaults to 30 days; `days` must be a whole number from 1 to 90.
+Results are returned in chronological order, split into Telegram-safe chunks
+when needed, and show VNDirect's raw event fields. The feature is best-effort
+because VNDirect's finfo API is undocumented.
 
 ### Stock quote details
 
@@ -97,20 +97,20 @@ and share commands above for new adjustments.
 Ratios use `owned:new` exactly as written in the issuer notice. Equivalent
 unreduced ratios are accepted and the entered ratio is preserved in the reply.
 The bot validates syntax, tickers, and arithmetic safety. `/stock_portfolio`
-also checks SSI iBoard for cash and explicit share-dividend events published in
-the preceding 30 days. The portfolio is always sent first. Every retained
+also checks VNDirect for cash and share-dividend events disclosed in the
+preceding 30 days. The portfolio is always sent first. Every retained
 unprocessed event is re-sent on each `/stock_portfolio` until it is processed
 or expires after 90 days: future events are informational messages without a
 button, while events from Record date include an `Apply dividend` button.
 Events with no Record date remain informational while the bot rechecks their
-original publication window for SSI updates.
+original publication window for provider updates.
 
 Suggestions expire after 24 hours and are bound to the Telegram user who
 requested the portfolio, the originating chat, and the event message. Another
 group member cannot apply them. Acceptance calculates from the user's current
 holding at click time and marks the per-user event processed atomically with the
 portfolio change. The current position must have opened on or before Record
-date. SSI iBoard is an undocumented, best-effort source; failures do not prevent
+date. VNDirect's finfo API is an undocumented, best-effort source; failures do not prevent
 the portfolio from being shown. The bot does not persist dated lots, so
 suggestions are not legal record-date entitlement calculations. Users should
 verify the issuer notice.
@@ -119,14 +119,23 @@ Repeated portfolio requests can create multiple valid buttons for the same
 event. Processing is idempotent: the first accepted button marks the event
 processed, and later buttons cannot credit it again.
 
-Normalized SSI history is retained under
-`dividends.<ticker>.<ssi_event_id>`, separate from active assets so a full sale
-does not permit the same event to be applied after a repurchase. Records are
-removed 90 days after Record date. If SSI never supplies Record date, they are
-removed 90 days after publication. A later SSI response that omits an event
-does not remove or suppress the retained per-user record.
+Normalized event history is retained under
+`dividends.<ticker>.<event_id>`, separate from active assets so a full sale
+does not permit the same event to be applied after a repurchase. VNDirect event
+IDs are stored as `vnd-<id>`; older records keep the numeric SSI IDs from the
+previous provider, and an event equal to a retained one (same kind and amount
+on the same ex-right day) is not stored again under a new ID. Records are
+removed 90 days after Record date, or 90 days after publication when Record
+date is unknown. A later provider response that omits an event does not remove
+or suppress the retained per-user record.
 
-The manual commands remain available, but they do not carry an SSI event ID.
+VNDirect has no Record-date field. The bot takes `effectiveDate` as the
+ex-right date and uses the next weekday as Record date, which is right under
+T+2 settlement except when a public holiday follows the ex-right date. Payment
+date is `actualDate`, or `expiredDate` for cash dividends when `actualDate` is
+missing. Share-dividend ratios are new shares per 100 owned shares.
+
+The manual commands remain available, but they do not carry a provider event ID.
 Applying an event manually and then accepting its button can therefore record
 the same dividend twice; use one method for a given event.
 
@@ -151,9 +160,9 @@ account value minus all top-ups, so it also reflects realized proceeds,
 dividend cash, and idle cash. If any current quote is unavailable, totals are
 marked partial and numeric Account P&L is withheld.
 
-Stock dividend discovery has no per-position cursor. SSI queries use a rolling
-30-day publication window and overlap the previous Asia/Saigon calendar day at
-the provider boundary; caller-side filtering restores the exact interval.
+Stock dividend discovery has no per-position cursor. VNDirect queries use a
+rolling 30-day window of Asia/Saigon disclosure days; caller-side filtering
+restores the exact interval.
 Per-user event history provides notification state and processing idempotency.
 The stock-only `assets.<ticker>.openedAt` marker identifies the current position
 lifecycle, invalidates buttons after a full sale and later repurchase, and

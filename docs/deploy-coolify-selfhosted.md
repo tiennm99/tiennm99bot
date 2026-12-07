@@ -143,7 +143,7 @@ it renders and has the same text fallback.
   `deleted: true`, and `/stats` filters them from visible results.
 - **`stock`** stores cash as `vnd`, embeds positions as
   `assets.<symbol>.{quantity,base,openedAt}`, and retains normalized per-user
-  SSI dividend history under `dividends.<symbol>.<ssi_event_id>`. The
+  dividend event history under `dividends.<symbol>.<event_id>`. The
   [README](../README.md#stock-dividend-commands) describes how those records
   are replayed and expired.
 - **`coin`** stores cash as `usd` and embeds positions as

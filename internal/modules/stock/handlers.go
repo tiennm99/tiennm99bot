@@ -26,7 +26,7 @@ type state struct {
 	pending   PendingDividendStore
 	prices    *PriceClient
 	dividends DividendEventProvider
-	events    SSIStockEventProvider
+	events    StockEventProvider
 	locks     keylock.Map
 	nowFn     func() time.Time
 }
@@ -40,13 +40,13 @@ func (s *state) now() time.Time {
 
 // newState builds the default state used by the module factory.
 func newState(store Store, pending PendingDividendStore) *state {
-	ssi := &SSIDividendProvider{}
+	vndirect := &VNDirectEventProvider{}
 	return &state{
 		store:     store,
 		pending:   pending,
 		prices:    &PriceClient{},
-		dividends: ssi,
-		events:    ssi,
+		dividends: vndirect,
+		events:    vndirect,
 	}
 }
 

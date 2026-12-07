@@ -23,29 +23,28 @@ const (
 	stockEventTitleLimit   = 500
 )
 
-// SSIStockEventProvider returns SSI corporate-action fields for display. It is
+// StockEventProvider returns raw corporate-action fields for display. It is
 // separate from DividendEventProvider and does not imply portfolio semantics.
-type SSIStockEventProvider interface {
-	FetchStockEvents(ctx context.Context, symbol string, after, through time.Time) ([]SSIStockEvent, error)
+type StockEventProvider interface {
+	FetchStockEvents(ctx context.Context, symbol string, after, through time.Time) ([]StockEvent, error)
 }
 
-// SSIStockEvent preserves SSI's raw corporate-action fields. cursorAt is used
-// only for range filtering and deterministic ordering; it is not displayed in
-// place of the source strings.
-type SSIStockEvent struct {
-	CorID            string
-	Symbol           string
-	EventListCode    string
-	EventName        string
-	EventTitle       string
-	EventDescription string
-	PublicDate       string
-	ExrightDate      string
-	RecordDate       string
-	IssueDate        string
-	Value            string
-	Ratio            string
-	SourceURL        string
+// StockEvent preserves VNDirect's corporate-action fields, with dates shown as
+// dd/mm/yyyy. cursorAt is used only for range filtering and deterministic
+// ordering; it is not displayed in place of the source strings.
+type StockEvent struct {
+	ID             string
+	Symbol         string
+	Type           string
+	TypeDesc       string
+	Note           string
+	DisclosureDate string
+	EffectiveDate  string
+	ExpiredDate    string
+	ActualDate     string
+	Dividend       string
+	Ratio          string
+	SourceURL      string
 
 	cursorAt time.Time
 }
@@ -98,41 +97,31 @@ func (s *state) handleStockEvents(ctx context.Context, b *bot.Bot, update *model
 	return nil
 }
 
-func formatStockEvent(event SSIStockEvent) string {
-	code := truncateRunes(strings.TrimSpace(event.EventListCode), 80)
+func formatStockEvent(event StockEvent) string {
+	code := truncateRunes(strings.TrimSpace(event.Type), 80)
 	if code == "" {
 		code = "Corporate action"
 	}
-	lines := []string{event.Symbol + " SSI event · " + code}
-	if name := truncateRunes(strings.TrimSpace(event.EventName), 240); name != "" {
-		lines = append(lines, "Name: "+name)
-	}
-	if title := truncateRunes(strings.TrimSpace(event.EventTitle), stockEventTitleLimit); title != "" {
-		lines = append(lines, "Title: "+title)
-	}
-	if description := truncateRunes(strings.TrimSpace(event.EventDescription), 700); description != "" {
-		lines = append(lines, "Description: "+description)
-	}
-	if value := truncateRunes(strings.TrimSpace(event.Value), 160); value != "" {
-		lines = append(lines, "Value: "+value)
-	}
-	if ratio := truncateRunes(strings.TrimSpace(event.Ratio), 160); ratio != "" {
-		lines = append(lines, "Ratio: "+ratio)
-	}
+	lines := []string{event.Symbol + " event · " + code}
 	for _, field := range []struct {
 		label string
 		value string
+		limit int
 	}{
-		{"Published", event.PublicDate},
-		{"Ex-right", event.ExrightDate},
-		{"Record", event.RecordDate},
-		{"Issue/payment", event.IssueDate},
+		{"Type", event.TypeDesc, 240},
+		{"Note", event.Note, stockEventTitleLimit},
+		{"Dividend", event.Dividend, 160},
+		{"Ratio", event.Ratio, 160},
+		{"Disclosed", event.DisclosureDate, 100},
+		{"Effective", event.EffectiveDate, 100},
+		{"Expires", event.ExpiredDate, 100},
+		{"Actual", event.ActualDate, 100},
 	} {
-		if value := truncateRunes(strings.TrimSpace(field.value), 100); value != "" {
+		if value := truncateRunes(strings.TrimSpace(field.value), field.limit); value != "" {
 			lines = append(lines, field.label+": "+value)
 		}
 	}
-	lines = append(lines, "SSI event: "+event.CorID)
+	lines = append(lines, "VNDirect event: "+event.ID)
 	if source := strings.TrimSpace(event.SourceURL); source != "" {
 		lines = append(lines, "Source: "+source)
 	}

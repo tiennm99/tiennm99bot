@@ -2,10 +2,11 @@
 // user gets a virtual VND account: /stock_topup adds cash, /stock_buy and
 // /stock_sell trade at the current market price, and /stock_portfolio shows
 // positions with P&L. Prices come from KBS, then VCI, then SSI iBoard (see
-// PriceClient); /stock_info and /stock_events read SSI directly.
+// PriceClient); /stock_info reads SSI directly and /stock_events reads
+// VNDirect.
 //
 // Each portfolio is one document keyed "user:<id>" in the module's collection
-// (MongoDB or in-memory). It also retains recent SSI dividend events:
+// (MongoDB or in-memory). It also retains recent VNDirect dividend events:
 // /stock_portfolio syncs them for held tickers and offers each one that is due
 // behind an inline "Apply dividend" button, while /stock_cash_dividend and
 // /stock_share_dividend record a dividend manually.
@@ -29,7 +30,7 @@ func New(deps modules.Deps) modules.Module {
 			{
 				Name:        "stock_events",
 				Visibility:  modules.VisibilityPublic,
-				Description: "Show SSI corporate actions for a VN stock",
+				Description: "Show corporate actions for a VN stock",
 				Parameters:  "<ticker> [days]",
 				Handler:     s.handleStockEvents,
 			},

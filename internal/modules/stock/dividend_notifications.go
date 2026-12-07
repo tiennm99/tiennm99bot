@@ -21,7 +21,7 @@ import (
 
 const (
 	// dividendFetchTimeout bounds all provider fetches for one /stock_portfolio
-	// run, independent of the SSI client's per-request timeout.
+	// run, independent of the provider's per-request timeout.
 	dividendFetchTimeout = 12 * time.Second
 	dividendFetchWorkers = 4
 )
@@ -155,6 +155,9 @@ func (s *state) syncDividendHistory(ctx context.Context, userID int64, snapshot 
 				continue
 			}
 			if dividendRecordExpired(dividendRecordFromEvent(event), now) {
+				continue
+			}
+			if latest.hasEquivalentDividend(event) {
 				continue
 			}
 			if latest.upsertDividendEvent(event) {
@@ -369,7 +372,7 @@ func dividendEventText(event DividendEvent, observedHolding int64, actionable bo
 	if !event.RecordDate.IsZero() {
 		lines = append(lines, "Record: "+event.RecordDate.Format("02/01/2006"))
 	} else {
-		lines = append(lines, "Record: awaiting SSI update")
+		lines = append(lines, "Record: awaiting update")
 	}
 	if !event.PaymentDate.IsZero() {
 		lines = append(lines, "Payment/trading: "+event.PaymentDate.Format("02/01/2006"))
@@ -377,7 +380,7 @@ func dividendEventText(event DividendEvent, observedHolding int64, actionable bo
 	if title := truncateRunes(strings.TrimSpace(event.Title), 240); title != "" {
 		lines = append(lines, html.EscapeString(title))
 	}
-	lines = append(lines, "SSI event: <code>"+html.EscapeString(event.ProviderID)+"</code>")
+	lines = append(lines, "Event: <code>"+html.EscapeString(event.ProviderID)+"</code>")
 	if actionable {
 		lines = append(lines,
 			"Current holding: "+html.EscapeString(formatShareQuantity(observedHolding))+" shares.",

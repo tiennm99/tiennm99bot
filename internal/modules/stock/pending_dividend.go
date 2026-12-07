@@ -47,7 +47,7 @@ func pendingDividendKey(userID int64, eventID string) string {
 // the provider event ID is malformed or would push the payload past
 // Telegram's byte limit.
 func dividendCallbackData(userID int64, eventID string) (string, bool) {
-	if userID <= 0 || !ssiProviderIDPattern.MatchString(eventID) {
+	if userID <= 0 || !dividendEventIDPattern.MatchString(eventID) {
 		return "", false
 	}
 	data := dividendCallbackPrefix + strconv.FormatInt(userID, 10) + ":" + eventID
@@ -69,7 +69,7 @@ func parseDividendCallback(data string) (int64, string, bool) {
 		return 0, "", false
 	}
 	ownerPart, eventID, ok := strings.Cut(rest, ":")
-	if !ok || !ssiProviderIDPattern.MatchString(eventID) {
+	if !ok || !dividendEventIDPattern.MatchString(eventID) {
 		return 0, "", false
 	}
 	ownerID, err := strconv.ParseInt(ownerPart, 10, 64)

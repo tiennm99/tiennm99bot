@@ -1,6 +1,9 @@
 package stock
 
-import "time"
+import (
+	"math/big"
+	"time"
+)
 
 const (
 	dividendDiscoveryWindow = 30 * 24 * time.Hour
@@ -104,6 +107,35 @@ func (p *Portfolio) upsertDividendEvent(event DividendEvent) bool {
 	}
 	p.setDividendRecord(event.Symbol, event.ProviderID, updated)
 	return true
+}
+
+// hasEquivalentDividend reports whether the ticker already retains the same
+// dividend under another event ID: same kind and amount, on the same ex-right
+// day, or the same Record day when either side lacks an ex-right date. It keeps
+// a provider switch from offering an event a second time under a new ID.
+func (p *Portfolio) hasEquivalentDividend(event DividendEvent) bool {
+	candidate := dividendRecordFromEvent(event)
+	for eventID, record := range p.Dividends[event.Symbol] {
+		if eventID == event.ProviderID || record.Kind != candidate.Kind {
+			continue
+		}
+		sameAmount := record.VNDPerShare == candidate.VNDPerShare &&
+			big.NewRat(record.NewShares, max(record.OwnedShares, 1)).Cmp(big.NewRat(candidate.NewShares, max(candidate.OwnedShares, 1))) == 0
+		if sameAmount && sameDividendDay(record, candidate) {
+			return true
+		}
+	}
+	return false
+}
+
+func sameDividendDay(left, right DividendRecord) bool {
+	sameDay := func(a, b int64) bool {
+		return a > 0 && b > 0 && startOfSaigonDay(millisTime(a)).Equal(startOfSaigonDay(millisTime(b)))
+	}
+	if left.ExDate > 0 && right.ExDate > 0 {
+		return sameDay(left.ExDate, right.ExDate)
+	}
+	return sameDay(left.RecordDate, right.RecordDate)
 }
 
 func (p *Portfolio) pruneDividendHistory(now time.Time) bool {
