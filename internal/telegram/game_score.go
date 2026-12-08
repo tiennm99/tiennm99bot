@@ -12,7 +12,7 @@ import (
 // SetInlineGameScore records a game score on a message sent via the bot
 // (inline mode, or a t.me/<bot>?game= share), addressed by inline_message_id.
 //
-// go-telegram/bot v1.20.0 cannot make this call: SetGameScoreParams types
+// go-telegram/bot v1.31.1 cannot make this call: SetGameScoreParams types
 // InlineMessageID as an int while Telegram's id is a string, and SetGameScore
 // always decodes a Message while Telegram answers an inline target with true.
 // This is a plain JSON POST instead. The request URL carries the bot token, so

@@ -58,11 +58,13 @@ func (a Auth) Permits(v Visibility, update *models.Update) bool {
 // Install registers every command in the registry with the Telegram bot.
 //
 // Uses RegisterHandlerMatchFunc with a local matcher rather than the library's
-// bot.MatchTypeCommand because the library compares the full bot_command
-// entity bytes for equality. In groups, Telegram clients send /cmd@botname,
-// so the entity bytes are "cmd@botname" — never equal to the registered
-// command name "cmd". The matcher below strips the @suffix before comparing,
-// and ignores a command whose suffix names another bot.
+// bot.MatchTypeCommand. The library accepts the group form /cmd@botname only
+// for usernames a successful GetMe recorded, so it rejects every group command
+// when BOT_USERNAME skips that call or the call fails, and it compares the
+// command name case-sensitively. The matcher below strips an @suffix that
+// names this bot (or any suffix when the username is unknown), ignores a
+// command addressed to another bot, folds case, and shares its parsing with
+// the fallback (see commandName).
 //
 // auth gates Protected/Private commands; pass a zero-value Auth to deny all
 // Protected/Private commands (the right answer for a misconfigured deploy).
@@ -273,8 +275,8 @@ func logCommand(name string, update *models.Update, err error) {
 
 // matchCommand reports whether update is a text message whose bot_command
 // entity (after stripping any @botname suffix) equals name. Mirrors the
-// library's HandlerTypeMessageText + MatchTypeCommand semantics but tolerates
-// the group-form /cmd@botname that the library rejects.
+// library's HandlerTypeMessageText + MatchTypeCommand semantics but accepts
+// the group form /cmd@botname even when the library knows no username.
 //
 // A /cmd@otherbot addressed to another bot never matches (see commandToken).
 //
@@ -293,9 +295,9 @@ func matchCommand(name, botUsername string, update *models.Update) bool {
 			continue
 		}
 		// Bounds check: defensive against malformed entities from a future
-		// API revision. The library's match func omits it, and a matcher runs
-		// outside Install's panic barrier, so a bad entity would panic the
-		// polling goroutine with nothing to catch it.
+		// API revision. A matcher runs outside Install's panic barrier, so a
+		// bad entity would panic the polling goroutine with nothing to catch
+		// it.
 		end := e.Offset + e.Length
 		if e.Offset < 0 || end > len(text) || e.Length < 1 {
 			continue

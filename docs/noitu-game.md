@@ -384,7 +384,7 @@ modules for a sharing path the three above already cover.
 
 A game sent through a `?game=` link is expected to come back as an inline
 message (`inline_message_id`). Its score is reported with a raw Bot API call,
-`internal/telegram/game_score.go`, because `go-telegram/bot` v1.20.0 types
+`internal/telegram/game_score.go`, because `go-telegram/bot` v1.31.1 types
 `inline_message_id` as an int and cannot decode Telegram's `true` answer.
 
 ## Attribution
