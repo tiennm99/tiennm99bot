@@ -8,7 +8,6 @@ import (
 
 	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/math/f64"
-	"golang.org/x/text/unicode/norm"
 
 	"github.com/tiennm99/tiennm99bot/internal/modules/random/frames"
 )
@@ -159,7 +158,7 @@ func drawLabels(flat *image.RGBA, options []string, c float64) error {
 	n := len(options)
 	step := 2 * math.Pi / float64(n)
 	for i, option := range options {
-		label := norm.NFC.String(strings.TrimSpace(option))
+		label := frames.CleanLabel(option)
 		lines, size, err := fitLabel(label, n)
 		if err != nil {
 			return err

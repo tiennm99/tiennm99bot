@@ -8,7 +8,8 @@ package genshin
 import (
 	"image/color"
 	"math"
-	"unicode/utf8"
+
+	"github.com/tiennm99/tiennm99bot/internal/modules/random/frames"
 )
 
 // Output frame size and timing. Telegram plays the silent H.264 MP4 as an
@@ -21,20 +22,28 @@ const (
 	frameCount      = FPS * DurationSeconds
 )
 
-// Seconds from the start of the clip. The meteor lands at 2.5s, the white
-// flash peaks and holds, and the clip cuts to the emblem reveal at
-// revealStart, while the flash is opaque. They must match the clip.
+// Seconds from the start of the clip. The meteor lands at impactAt, which
+// starts the first shake and the white flash, so the landing itself is seen.
+// The flash peaks and holds, and the clip cuts to the emblem reveal at
+// revealStart, while the flash is opaque; the second shake starts as the flash
+// begins to clear. impactAt and revealStart must match the clip.
 const (
-	flashStart   = 2.3
-	flashPeak    = 2.7
-	flashHoldEnd = 2.95
-	flashEnd     = 3.5
-	revealStart  = 2.95
-	nameIn       = 3.6
-	nameSettled  = 4.1
-	starsStart   = 4.1
-	starStep     = 0.18
+	impactAt      = 2.5
+	zoomStart     = 2.4
+	flashStart    = 2.5
+	flashPeak     = 2.85
+	flashHoldEnd  = 2.95
+	flashEnd      = 3.3
+	revealStart   = 2.95
+	revealShakeAt = 3.0
+	nameIn        = 3.6
+	nameSettled   = 4.1
+	starsStart    = 4.1
+	starStep      = 0.18
 )
+
+// minShakeZoom is the least a shaking clip is enlarged.
+const minShakeZoom = 1.04
 
 // The rank emblem's centre, where the meteor strikes, as fractions of the
 // frame. The clip is rendered with the same point.
@@ -105,8 +114,8 @@ func interpolate(t float64, xs, ys []float64, ease func(float64) float64) float6
 	return ys[len(ys)-1]
 }
 
-// flashOpacity is the white flash's opacity: it swells as the meteor lands,
-// holds over the cut to the reveal, then fades.
+// flashOpacity is the white flash's opacity: it swells from the meteor's
+// impact, holds over the cut to the reveal, then fades.
 func flashOpacity(t float64) float64 {
 	return interpolate(t, []float64{flashStart, flashPeak, flashHoldEnd, flashEnd}, []float64{0, 1, 1, 0}, easeInOutQuad)
 }
@@ -126,20 +135,37 @@ func starRevealTimes(rarity int) []float64 {
 	return times
 }
 
-// labelFontSize shrinks long labels so they fit within two lines on the left
-// half of the frame.
-func labelFontSize(label string, height int) float64 {
-	h := float64(height)
-	switch n := utf8.RuneCountInString(label); {
-	case n <= 8:
-		return math.Round(h * 0.12)
-	case n <= 16:
-		return math.Round(h * 0.09)
-	case n <= 28:
-		return math.Round(h * 0.07)
-	default:
-		return math.Round(h * 0.055)
+// labelSteps are the layouts tried for the name, largest first: long names
+// get smaller text, and a third line once two would be too small to read.
+var labelSteps = []frames.FitStep{
+	{Size: 48, MaxLines: 2},
+	{Size: 43, MaxLines: 2},
+	{Size: 38, MaxLines: 2},
+	{Size: 34, MaxLines: 3},
+	{Size: 30, MaxLines: 3},
+	{Size: 27, MaxLines: 3},
+	{Size: 24, MaxLines: 3},
+	{Size: 22, MaxLines: 3},
+}
+
+// clipZoom is the enlargement of a clip that shakes by up to shake, a fraction
+// of the height: enough that the frame edge never shows. It eases in just
+// before the impact and stays, so its onset is not seen.
+func clipZoom(t, shake float64) float64 {
+	if shake <= 0 {
+		return 1
 	}
+	zoom := math.Max(minShakeZoom, 1+2*shake)
+	return interpolate(t, []float64{zoomStart, impactAt}, []float64{1, zoom}, easeInOutQuad)
+}
+
+// shakeAt is the shake in pixels at t: one from the impact, then, once the
+// clip has cut to the reveal, one from revealShakeAt.
+func shakeAt(t, amplitude float64) (x, y float64) {
+	if t < revealStart {
+		return shakeOffset(t, impactAt, amplitude)
+	}
+	return shakeOffset(t, revealShakeAt, amplitude)
 }
 
 // shakeOffset is the decaying impact shake in pixels: zero before start and

@@ -3,6 +3,8 @@ package genshin
 import (
 	"bytes"
 	"context"
+	"image"
+	"math"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -42,9 +44,88 @@ func TestStarRevealTimes(t *testing.T) {
 	}
 }
 
-func TestLabelFontSizeShrinksLongLabels(t *testing.T) {
-	if labelFontSize("Pizza", Height) <= labelFontSize(strings.Repeat("x", 40), Height) {
-		t.Fatal("long labels should get smaller text")
+func TestLandingIsSeenBeforeTheFlash(t *testing.T) {
+	if got := flashOpacity(impactAt); got != 0 {
+		t.Fatalf("flash at the impact = %v, want 0", got)
+	}
+}
+
+func TestShakeStartsAtTheImpact(t *testing.T) {
+	justAfter := impactAt + 1.0/FPS
+	for rarity, want := range map[int]bool{3: false, 4: true, 5: true} {
+		if x, y := shakeAt(impactAt-0.01, tiers[rarity].shake*Height); x != 0 || y != 0 {
+			t.Fatalf("rarity %d shakes before the impact", rarity)
+		}
+		x, y := shakeAt(justAfter, tiers[rarity].shake*Height)
+		if got := x != 0 || y != 0; got != want {
+			t.Fatalf("rarity %d shakes after the impact = %v, want %v", rarity, got, want)
+		}
+	}
+}
+
+func TestShakeNeverShowsTheFrameEdge(t *testing.T) {
+	for _, rarity := range []int{4, 5} {
+		for index := range frameCount {
+			at := float64(index) / FPS
+			x, y := shakeAt(at, tiers[rarity].shake*Height)
+			margin := (clipZoom(at, tiers[rarity].shake)-1)/2 + 1e-9
+			if math.Abs(x) > margin*Width || math.Abs(y) > margin*Height {
+				t.Errorf("rarity %d at %.2fs: shake (%.1f, %.1f) exceeds the zoom's margin", rarity, at, x, y)
+			}
+		}
+	}
+}
+
+func TestLabelLayout(t *testing.T) {
+	tests := []struct {
+		label   string
+		lines   int
+		minSize float64
+	}{
+		{"Bún bò", 1, 48},
+		{"Bún đậu mắm tôm", 2, 34},
+		{"Đi ăn lẩu nướng với cả nhóm", 2, 34},
+		{"WWWWWWWW", 1, 22},
+		{"Đi ăn lẩu nướng Hàn Quốc ở quận 1 rồi đi xem phim với cả nhóm", 3, 24},
+	}
+	for _, tt := range tests {
+		lines, size, err := frames.FitLabel(tt.label, labelWidth, labelSteps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(lines) != tt.lines || size < tt.minSize {
+			t.Errorf("%q: %q at %v px, want %d lines at %v px or more", tt.label, lines, size, tt.lines, tt.minSize)
+		}
+		if got := strings.Join(lines, " "); got != tt.label {
+			t.Errorf("%q was drawn as %q", tt.label, got)
+		}
+	}
+}
+
+func TestNameIsLevelWithTheEmblem(t *testing.T) {
+	const emblemLeft = 330 // the diamond's left tip
+	for _, label := range []string{"Bún bò", "Bún đậu mắm tôm", "Đi ăn lẩu nướng Hàn Quốc ở quận 1 rồi đi xem phim với cả nhóm"} {
+		o, err := newOverlay(label, 5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dst := image.NewRGBA(image.Rect(0, 0, Width, Height))
+		o.drawName(dst, 6.5)
+		var ink image.Rectangle
+		for y := range Height {
+			for x := range Width {
+				// The text and stars are bright; the glow around them is not.
+				if p := dst.RGBAAt(x, y); p.R > 200 && p.G > 180 {
+					ink = ink.Union(image.Rect(x, y, x+1, y+1))
+				}
+			}
+		}
+		if middle := float64(ink.Min.Y+ink.Max.Y) / 2; math.Abs(middle-Height*emblemY) > 12 {
+			t.Errorf("%q: drawn over %v, centred at y = %v, want about %v", label, ink, middle, Height*emblemY)
+		}
+		if ink.Empty() || ink.Max.X >= emblemLeft {
+			t.Errorf("%q: drawn over %v, want it left of the emblem at x = %d", label, ink, emblemLeft)
+		}
 	}
 }
 

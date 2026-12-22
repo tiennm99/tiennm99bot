@@ -5,19 +5,19 @@ import (
 	"image"
 	"image/color"
 	"math"
-	"strings"
 
 	"golang.org/x/image/draw"
 	"golang.org/x/image/math/f64"
 	"golang.org/x/image/vector"
-	"golang.org/x/text/unicode/norm"
 
 	"github.com/tiennm99/tiennm99bot/internal/modules/random/frames"
 )
 
 const (
 	labelLineHeight = 1.12
-	labelMaxLines   = 2
+	labelWidth      = Width * 0.44
+	starSize        = Height * 0.09
+	starGap         = Height * 0.025 // between the name and its stars
 )
 
 // overlay draws everything that goes over the clip for one wish.
@@ -38,29 +38,31 @@ func newOverlay(label string, rarity int) (*overlay, error) {
 		return nil, fmt.Errorf("genshin: rarity %d out of range", rarity)
 	}
 	o := &overlay{rarity: rarity, palette: pal, tier: tiers[rarity], raster: vector.NewRasterizer(1, 1)}
-	if err := o.renderLabel(norm.NFC.String(strings.TrimSpace(label))); err != nil {
+	if err := o.renderLabel(frames.CleanLabel(label)); err != nil {
 		return nil, err
 	}
 	return o, nil
 }
 
-// renderLabel lays the name out in at most two lines across the left part of
+// renderLabel lays the name out as large as it fits across the left part of
 // the frame and paints it once, white, over a rarity-coloured glow and a
 // dark drop shadow.
 func (o *overlay) renderLabel(label string) error {
-	o.fontSize = labelFontSize(label, Height)
-	face, err := frames.Face(o.fontSize)
+	lines, size, err := frames.FitLabel(label, labelWidth, labelSteps)
+	if err != nil {
+		return err
+	}
+	face, err := frames.Face(size)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = face.Close() }()
 
-	boxWidth := Width * 0.44
-	lines := frames.WrapText(face, label, boxWidth, labelMaxLines)
+	o.fontSize = size
 	o.labelLines = len(lines)
 	glow := o.palette.glow
 	glow.A = 204
-	o.label = frames.RenderTextLayer(face, lines, boxWidth, o.fontSize*labelLineHeight, false, glow, Height*0.035/2, Height*0.012/2)
+	o.label = frames.RenderTextLayer(face, lines, labelWidth, o.fontSize*labelLineHeight, false, glow, Height*0.035/2, Height*0.012/2)
 	return nil
 }
 
@@ -68,10 +70,8 @@ func (o *overlay) renderLabel(label string) error {
 func (o *overlay) compose(dst, src *image.RGBA, index int) {
 	t := float64(index) / FPS
 
-	// The reveal is zoomed slightly so the shake never shows the frame edge.
-	if t >= revealStart && o.tier.shake > 0 {
-		dx, dy := shakeOffset(t, revealStart, o.tier.shake*Height)
-		const s = 1.04
+	if s := clipZoom(t, o.tier.shake); s > 1 {
+		dx, dy := shakeAt(t, o.tier.shake*Height)
 		cx, cy := float64(Width)/2, float64(Height)/2
 		m := f64.Aff3{s, 0, cx - s*cx + dx, 0, s, cy - s*cy + dy}
 		draw.ApproxBiLinear.Transform(dst, m, src, src.Bounds(), draw.Src, nil)
@@ -83,6 +83,13 @@ func (o *overlay) compose(dst, src *image.RGBA, index int) {
 	o.drawFlash(dst, t)
 }
 
+// nameTop is the y of the name's first line, placing the name and its stars
+// as one block level with the emblem.
+func (o *overlay) nameTop() float64 {
+	blockHeight := o.fontSize*labelLineHeight*float64(o.labelLines) + starGap + starSize
+	return Height*emblemY - blockHeight/2
+}
+
 // drawName draws the label and its stars, sliding in from the left.
 func (o *overlay) drawName(dst *image.RGBA, t float64) {
 	progress := nameProgress(t)
@@ -90,11 +97,10 @@ func (o *overlay) drawName(dst *image.RGBA, t float64) {
 		return
 	}
 	left := Width*0.07 - (1-progress)*Width*0.06
-	top := Height * 0.56
+	top := o.nameTop()
 	o.label.Draw(dst, left, top, progress)
 
-	starSize := Height * 0.09
-	rowTop := top + o.fontSize*labelLineHeight*float64(o.labelLines) + Height*0.025
+	rowTop := top + o.fontSize*labelLineHeight*float64(o.labelLines) + starGap
 	for i, appear := range starRevealTimes(o.rarity) {
 		if t < appear {
 			continue

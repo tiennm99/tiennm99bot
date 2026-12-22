@@ -26,7 +26,7 @@ from mathutils import Vector
 FPS = 30
 WIDTH, HEIGHT = 854, 480
 TOTAL_SECONDS = 7.0
-METEOR_START, METEOR_END = 0.3, 2.5
+METEOR_START, METEOR_END = 0.0, 2.5
 # The scene cuts to the reveal here, while the bot's flash is opaque.
 REVEAL_START = 2.95
 EMBLEM_SETTLED = 3.7
@@ -64,8 +64,9 @@ LAST_FRAME = frame_at(TOTAL_SECONDS) - 1
 CUT_FRAME = math.ceil(REVEAL_START * FPS) + 1
 
 
-def ease_in_quad(t):
-    return t * t
+def fall(t):
+    """How far along its path the meteor is, speeding up all the way down."""
+    return t ** 1.5
 
 
 def ease_out_cubic(t):
@@ -568,7 +569,8 @@ def build_meteor_scene(rarity, seed):
     sea.data.materials.append(sea_material())
 
     impact = final_location + screen_ray(camera, *EMBLEM_SCREEN) * 1050
-    start = final_location + screen_ray(camera, -0.18, -0.3) * 980
+    # Just outside the top-left corner, so the head enters within half a second.
+    start = final_location + screen_ray(camera, 0.09, -0.05) * 980
 
     fbm = value_noise(seed)
     ridge_rock = rock_material("RidgeRock", (0.01, 0.012, 0.03), (0.012, 0.016, 0.05))
@@ -625,7 +627,7 @@ def build_meteor_scene(rarity, seed):
     path_length = (impact - start).length
     for frame in range(1, CUT_FRAME):
         seconds = seconds_at(frame)
-        flight = ease_in_quad(progress(seconds, METEOR_START, METEOR_END))
+        flight = fall(progress(seconds, METEOR_START, METEOR_END))
         visible = METEOR_START <= seconds
         position = start.lerp(impact, flight)
         size = (0.4 + 0.6 * flight) if visible else 0.0001
@@ -633,7 +635,7 @@ def build_meteor_scene(rarity, seed):
         head.scale = (size, size, size)
         head.keyframe_insert("location", frame=frame)
         head.keyframe_insert("scale", frame=frame)
-        length = max(0.001, path_length * flight * 0.75) if visible else 0.001
+        length = max(0.001, path_length * flight) if visible else 0.001
         for trail in (trail_core, trail_glow):
             trail.location = position
             trail.scale = (size, size, length)
@@ -661,7 +663,7 @@ def build_meteor_scene(rarity, seed):
         born = METEOR_START + rng.random() * (METEOR_END - METEOR_START) * 0.97
         life = 0.25 + rng.random() * 0.3
         drift = Vector((rng.uniform(-1, 1), rng.uniform(-0.6, 0.6), rng.uniform(-1, 0.4))) * 70
-        origin = start.lerp(impact, ease_in_quad(progress(born, METEOR_START, METEOR_END)))
+        origin = start.lerp(impact, fall(progress(born, METEOR_START, METEOR_END)))
         spark = link(scene, no_shadow(uv_sphere(f"Spark{index}", rng.uniform(0.8, 2.2) * tier["head"], 8, 4)))
         spark.data.materials.append(spark_material)
         for frame in range(max(1, frame_at(born) - 1), min(CUT_FRAME, frame_at(born + life) + 2)):
@@ -860,8 +862,8 @@ def build_reveal_scene(rarity, seed):
     # The emblem: a bevelled diamond frame, an inset face, and the rank letter.
     rig = link(scene, bpy.data.objects.new(f"{PREFIX}EmblemRig", None))
     rig.location = center
-    frame_metal = (1.0, 0.86, 0.52) if rarity == 5 else (0.92, 0.94, 1.0)
-    outer_material, _ = emblem_material("EmblemFrame", frame_metal, palette["glow"], 1.0, 0.18)
+    frame_metal = (1.0, 0.7, 0.25) if rarity == 5 else (0.92, 0.94, 1.0)
+    outer_material, _ = emblem_material("EmblemFrame", frame_metal, palette["glow"], 0.7, 0.18)
     face_material, face_bsdf = emblem_material("EmblemFace", palette["face"], palette["face"], 0.0, 0.35)
     # Matte and dim: brighter faces wash out to pastel under the AgX view.
     face_bsdf.inputs["Emission Strength"].default_value = 0.12
@@ -887,7 +889,7 @@ def build_reveal_scene(rarity, seed):
             break
         except RuntimeError:
             continue
-    curve.size = 2.4
+    curve.size = 3.0
     curve.shear = 0.18
     curve.extrude = 0.14
     curve.bevel_depth = 0.035
@@ -940,6 +942,26 @@ def build_reveal_scene(rarity, seed):
             sweep.rotation_euler = (center - sweep.location).to_track_quat("-Z", "Y").to_euler()
             sweep.keyframe_insert("location", frame=frame)
             sweep.keyframe_insert("rotation_euler", frame=frame)
+
+    # Bright cards out of shot give the metal frame something to reflect;
+    # without them it reads as charcoal. Eevee only reflects what is off screen
+    # through a light probe, and the emblem must not fill its own probe.
+    # A deep yellow, since gold bleaches to cream under the AgX view, yet
+    # bright enough to read as gold between two passes of the sweeping light.
+    card_color = (1.0, 0.68, 0.2) if rarity == 5 else (0.82, 0.88, 1.0)
+    upper, lower = (5, 4) if rarity == 5 else (5, 2.5)
+    for name, offset, card_strength in (("CardUpperLeft", (-3, -9, 3), upper), ("CardLowerRight", (4, -7, -5), lower)):
+        card = link(scene, no_shadow(make_mesh(name, [(-3, 0, -3), (3, 0, -3), (3, 0, 3), (-3, 0, 3)], [(0, 1, 2, 3)])))
+        card.data.materials.append(glow_material(name, card_color, card_strength, falloff=False, opaque=True))
+        card.location = center + Vector(offset)
+        card.rotation_euler = (center - card.location).to_track_quat("Y", "Z").to_euler()
+        card.visible_camera = False
+    probe_data = bpy.data.lightprobes.new(f"{PREFIX}EmblemProbe", "SPHERE")
+    probe_data.influence_distance = 6
+    probe = link(scene, bpy.data.objects.new(f"{PREFIX}EmblemProbe", probe_data))
+    probe.location = center
+    for part in (outer, face, letter):
+        part.hide_probe_sphere = True
 
     # Shockwave rings bursting from the emblem.
     for index in range(tier["rings"]):
