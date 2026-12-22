@@ -5,6 +5,7 @@ package frames
 
 import (
 	_ "embed"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -12,12 +13,15 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/image/draw"
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/opentype"
+	"golang.org/x/image/font/sfnt"
 	"golang.org/x/image/math/fixed"
 	"golang.org/x/image/vector"
+	"golang.org/x/text/unicode/norm"
 )
 
 // labelFont is Noto Sans Bold, which covers Vietnamese. See assets/OFL.txt.
@@ -25,22 +29,140 @@ import (
 //go:embed assets/NotoSans-Bold.ttf
 var labelFont []byte
 
-var parseFont = sync.OnceValues(func() (*opentype.Font, error) { return opentype.Parse(labelFont) })
+// emojiFont is Noto Emoji Bold, single-colour outlines for the emoji and
+// symbols Noto Sans lacks. See assets/OFL-NotoEmoji.txt.
+//
+//go:embed assets/NotoEmoji-Bold.ttf
+var emojiFont []byte
+
+var (
+	parseFont  = sync.OnceValues(func() (*opentype.Font, error) { return opentype.Parse(labelFont) })
+	parseEmoji = sync.OnceValues(func() (*opentype.Font, error) { return opentype.Parse(emojiFont) })
+)
 
 // Ellipsis ends a label that WrapText had to cut short.
 const Ellipsis = "…"
 
-// Face returns the label font at size pixels. Close it when done.
+// Face returns the label font at size pixels, with emoji drawn from the emoji
+// font. Close it when done. Like any font.Face, it is not safe for concurrent
+// use.
 func Face(size float64) (font.Face, error) {
-	parsed, err := parseFont()
+	text, err := parseFont()
 	if err != nil {
 		return nil, fmt.Errorf("frames: parse font: %w", err)
 	}
-	face, err := opentype.NewFace(parsed, &opentype.FaceOptions{Size: size, DPI: 72, Hinting: font.HintingNone})
+	emoji, err := parseEmoji()
+	if err != nil {
+		return nil, fmt.Errorf("frames: parse emoji font: %w", err)
+	}
+	options := &opentype.FaceOptions{Size: size, DPI: 72, Hinting: font.HintingNone}
+	textFace, err := opentype.NewFace(text, options)
 	if err != nil {
 		return nil, fmt.Errorf("frames: font face: %w", err)
 	}
-	return face, nil
+	emojiFace, err := opentype.NewFace(emoji, options)
+	if err != nil {
+		_ = textFace.Close()
+		return nil, fmt.Errorf("frames: emoji font face: %w", err)
+	}
+	return &labelFace{Face: textFace, emoji: emojiFace, textFont: text, emojiFont: emoji}, nil
+}
+
+// labelFace is the text face, whose line metrics it keeps, with the emoji
+// face standing in for the runes the text font lacks.
+type labelFace struct {
+	font.Face
+	emoji               font.Face
+	textFont, emojiFont *opentype.Font
+	buf                 sfnt.Buffer
+}
+
+// pick returns the face that draws r. A rune neither font has stays with the
+// text face, which draws its missing-glyph box.
+func (f *labelFace) pick(r rune) font.Face {
+	if !hasGlyph(f.textFont, &f.buf, r) && hasGlyph(f.emojiFont, &f.buf, r) {
+		return f.emoji
+	}
+	return f.Face
+}
+
+func (f *labelFace) Glyph(dot fixed.Point26_6, r rune) (image.Rectangle, image.Image, image.Point, fixed.Int26_6, bool) {
+	return f.pick(r).Glyph(dot, r)
+}
+
+func (f *labelFace) GlyphBounds(r rune) (fixed.Rectangle26_6, fixed.Int26_6, bool) {
+	return f.pick(r).GlyphBounds(r)
+}
+
+func (f *labelFace) GlyphAdvance(r rune) (fixed.Int26_6, bool) {
+	return f.pick(r).GlyphAdvance(r)
+}
+
+// Kern is zero between runes drawn from different fonts.
+func (f *labelFace) Kern(r0, r1 rune) fixed.Int26_6 {
+	face := f.pick(r0)
+	if face != f.pick(r1) {
+		return 0
+	}
+	return face.Kern(r0, r1)
+}
+
+func (f *labelFace) Close() error { return errors.Join(f.Face.Close(), f.emoji.Close()) }
+
+func hasGlyph(parsed *opentype.Font, buf *sfnt.Buffer, r rune) bool {
+	index, err := parsed.GlyphIndex(buf, r)
+	return err == nil && index != 0
+}
+
+// CleanLabel prepares a user's text for drawing with Face: composed, trimmed,
+// with single spaces, and holding only runes the fonts can draw. Stars become
+// the star emoji, emoji joiners and skin tones go, and each run of runes
+// neither font has (Chinese, Thai and so on) becomes one "?". The result is
+// empty only when label is blank.
+func CleanLabel(label string) string {
+	if strings.TrimSpace(label) == "" {
+		return ""
+	}
+	text, textErr := parseFont()
+	emoji, emojiErr := parseEmoji()
+	if textErr != nil || emojiErr != nil {
+		// Face reports the error; leave the runes alone here.
+		return norm.NFC.String(strings.TrimSpace(label))
+	}
+	var (
+		buf     sfnt.Buffer
+		out     strings.Builder
+		missing bool // the last rune kept was part of an undrawable run
+		space   bool // a space is due before the next rune
+	)
+	for _, r := range norm.NFC.String(label) {
+		switch {
+		case r == '\u2605' || r == '\u2606': // black and white star
+			r = '\u2b50'
+		case r == '\ufe0e' || r == '\ufe0f' || r == '\u200b' || r == '\u200d' || (r >= 0x1f3fb && r <= 0x1f3ff):
+			continue
+		case unicode.IsSpace(r):
+			space, missing = out.Len() > 0, false
+			continue
+		}
+		drawable := hasGlyph(text, &buf, r) || hasGlyph(emoji, &buf, r)
+		if !drawable {
+			if missing {
+				continue
+			}
+			r = '?'
+		}
+		missing = !drawable
+		if space {
+			out.WriteByte(' ')
+			space = false
+		}
+		out.WriteRune(r)
+	}
+	if out.Len() == 0 {
+		return "?"
+	}
+	return out.String()
 }
 
 // TextWidth is the advance width of s in pixels.
@@ -87,6 +209,120 @@ func WrapText(face font.Face, text string, width float64, maxLines int) []string
 		last = last[:len(last)-1]
 	}
 	return append(lines[:maxLines-1], strings.TrimRightFunc(string(last), unicode.IsSpace)+Ellipsis)
+}
+
+// FitStep is one layout FitLabel may try: a font size in pixels and the most
+// lines the text may take at that size.
+type FitStep struct {
+	Size     float64
+	MaxLines int
+}
+
+// maxCutBack is the longest cut-off piece of a word FitLabel removes so that
+// the ellipsis follows a whole word.
+const maxCutBack = 8
+
+// FitLabel lays label out in lines no wider than width, at the first of steps
+// where it fits with every word whole, and returns that step's size. Wrapped
+// lines are balanced: the words are split so that the widest line is as
+// narrow as possible. When no step fits, the last one is used with WrapText,
+// which may break words and end in an ellipsis.
+func FitLabel(label string, width float64, steps []FitStep) (lines []string, size float64, err error) {
+	if len(steps) == 0 {
+		return nil, 0, errors.New("frames: no label layout to try")
+	}
+	words := strings.FieldsFunc(label, unicode.IsSpace)
+	for i, step := range steps {
+		face, err := Face(step.Size)
+		if err != nil {
+			return nil, 0, err
+		}
+		maxLines := max(1, step.MaxLines)
+		lines, fits := wrapWords(face, words, width, maxLines)
+		if !fits && i == len(steps)-1 {
+			lines, fits = cutAtWord(WrapText(face, label, width, maxLines), words), true
+		}
+		_ = face.Close()
+		if fits {
+			return lines, step.Size, nil
+		}
+	}
+	return nil, 0, errors.New("frames: label does not fit") // unreachable: the last step always fits
+}
+
+// wrapWords breaks words into the fewest lines no wider than width, balanced,
+// or reports false when that takes more than maxLines or a word is too wide.
+func wrapWords(face font.Face, words []string, width float64, maxLines int) ([]string, bool) {
+	count, current := 0, ""
+	for _, word := range words {
+		if TextWidth(face, word) > width {
+			return nil, false
+		}
+		if joined := current + " " + word; current != "" && TextWidth(face, joined) <= width {
+			current = joined
+			continue
+		}
+		current = word
+		if count++; count > maxLines {
+			return nil, false
+		}
+	}
+	if count == 0 {
+		return nil, true
+	}
+	lines, _ := balance(face, words, count)
+	return lines, true
+}
+
+// balance splits words into exactly n lines, 1 <= n <= len(words), whose
+// widest line is as narrow as possible, and returns them with that width.
+func balance(face font.Face, words []string, n int) ([]string, float64) {
+	if n == 1 {
+		line := strings.Join(words, " ")
+		return []string{line}, TextWidth(face, line)
+	}
+	var best []string
+	bestWidth := math.Inf(1)
+	for i := 1; i <= len(words)-n+1; i++ {
+		first := strings.Join(words[:i], " ")
+		firstWidth := TextWidth(face, first)
+		if firstWidth >= bestWidth {
+			break
+		}
+		rest, restWidth := balance(face, words[i:], n-1)
+		if widest := math.Max(firstWidth, restWidth); widest < bestWidth {
+			best, bestWidth = append([]string{first}, rest...), widest
+		}
+	}
+	return best, bestWidth
+}
+
+// cutAtWord moves the ellipsis that ends lines, WrapText's layout of words,
+// back to the previous space when it follows a piece of a word no longer than
+// maxCutBack.
+func cutAtWord(lines, words []string) []string {
+	if len(lines) == 0 {
+		return lines
+	}
+	end := len(lines) - 1
+	last, cut := strings.CutSuffix(lines[end], Ellipsis)
+	if !cut {
+		return lines
+	}
+	rest := strings.Join(words, " ")
+	for _, line := range lines[:end] {
+		rest = strings.TrimPrefix(strings.TrimPrefix(rest, line), " ")
+	}
+	rest = strings.TrimPrefix(rest, last)
+	if rest == "" || rest[0] == ' ' || strings.HasPrefix(rest, Ellipsis) {
+		return lines // whole words, or an ellipsis of the label's own
+	}
+	space := strings.LastIndexByte(last, ' ')
+	if space < 0 || utf8.RuneCountInString(last[space+1:]) > maxCutBack {
+		return lines
+	}
+	lines[end] = last[:space] + Ellipsis
+	return lines
 }
 
 // PaintMask fills c through mask, offset by off, over dst.
