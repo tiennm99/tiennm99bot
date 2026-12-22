@@ -252,10 +252,10 @@ func parseBulletinRow(tokens []string, issued time.Time) (bulletinRow, bool) {
 	if dayIdx < 0 {
 		return bulletinRow{}, false
 	}
-	monthIdx := -1
+	monthIdx, monthText := -1, ""
 	for _, i := range []int{dayIdx + 1, dayIdx - 1} {
 		if i >= 0 && i < len(tokens) && monthTokenRE.MatchString(tokens[i]) {
-			monthIdx = i
+			monthIdx, monthText = i, tokens[i]
 			break
 		}
 	}
@@ -263,7 +263,7 @@ func parseBulletinRow(tokens []string, issued time.Time) (bulletinRow, bool) {
 		return bulletinRow{}, false
 	}
 	day, _ := strconv.Atoi(strings.TrimSuffix(tokens[dayIdx], "/"))
-	month, _ := strconv.Atoi(tokens[monthIdx])
+	month, _ := strconv.Atoi(monthText)
 	date, ok := bulletinDate(day, month, issued)
 	if !ok {
 		return bulletinRow{}, false
