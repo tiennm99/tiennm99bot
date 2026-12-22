@@ -31,15 +31,16 @@ const (
 	gachaDefaultRarity = gachaMaxRarity
 )
 
-// gachaRarityTag matches a leading "3*", "4*", or "5*" rarity prefix.
-var gachaRarityTag = regexp.MustCompile(`^([345])\s*\*\s*`)
+// gachaRarityTag matches a leading "3*", "4*", or "5*" rarity prefix, also
+// written with the ★ the bot prints or a star emoji.
+var gachaRarityTag = regexp.MustCompile(`^([345])\s*(?:\*|★|⭐)\x{FE0F}?\s*`)
 
 type gachaOption struct {
 	Label  string
 	Rarity int
 }
 
-// parseGachaOptions splits comma-separated options and strips each one's
+// parseGachaOptions splits options on commas and newlines and strips each one's
 // rarity prefix. Unprefixed options are 5★; options left blank after the
 // prefix is removed are dropped.
 func parseGachaOptions(arg string) []gachaOption {

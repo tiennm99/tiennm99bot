@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
@@ -74,17 +75,15 @@ func SubjectFor(msg *models.Message) string {
 	return ""
 }
 
-// ArgAfterCommand returns everything after the first space in text, trimmed.
-// Works for `/cmd arg`, `/cmd@bot arg`, etc.
+// ArgAfterCommand returns everything after the first whitespace in text,
+// trimmed. Works for `/cmd arg`, `/cmd@bot arg`, and an argument that starts
+// on the line below the command.
 func ArgAfterCommand(text string) string {
-	if text == "" {
-		return ""
-	}
-	idx := strings.IndexByte(text, ' ')
+	idx := strings.IndexFunc(text, unicode.IsSpace)
 	if idx < 0 {
 		return ""
 	}
-	return strings.TrimSpace(text[idx+1:])
+	return strings.TrimSpace(text[idx:])
 }
 
 // NowMillis returns current UTC ms-since-epoch.

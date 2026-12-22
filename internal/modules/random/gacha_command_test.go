@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/tiennm99/tiennm99bot/internal/modules/random/cardpack"
@@ -29,6 +30,50 @@ func TestParseGachaOptions(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("parseGachaOptions() = %#v, want %#v", got, want)
+	}
+}
+
+func TestParseGachaOptions_LinesAndStarPrefixes(t *testing.T) {
+	tests := map[string][]gachaOption{
+		"Pizza\n4* Pho\n3* Rice":    {{"Pizza", 5}, {"Pho", 4}, {"Rice", 3}},
+		"Pizza,\r\n4* Pho,\n\nRice": {{"Pizza", 5}, {"Pho", 4}, {"Rice", 5}},
+		"4★ Pho, 4 ★Bun":            {{"Pho", 4}, {"Bun", 4}},
+		"3⭐ Rice":                   {{"Rice", 3}},
+		"3⭐\ufe0fRice":              {{"Rice", 3}},
+		"7★ Tea, Pho 4★":            {{"7★ Tea", 5}, {"Pho 4★", 5}},
+	}
+	for arg, want := range tests {
+		if got := parseGachaOptions(arg); !reflect.DeepEqual(got, want) {
+			t.Errorf("parseGachaOptions(%q) = %#v, want %#v", arg, got, want)
+		}
+	}
+}
+
+// TestCSGO_ReadsOptionsBelowTheCommand uses /csgo because its renderer is
+// given every option, not only the winner.
+func TestCSGO_ReadsOptionsBelowTheCommand(t *testing.T) {
+	var got []caseopen.Item
+	renderCase = func(_ context.Context, items []caseopen.Item, _ int, _ uint64) ([]byte, error) {
+		got = items
+		return mp4Bytes, nil
+	}
+	t.Cleanup(func() { renderCase = caseopen.Render })
+
+	for text, want := range map[string][]caseopen.Item{
+		"/csgo\nPizza, 4* Pho":          {{Label: "Pizza", Rarity: 5}, {Label: "Pho", Rarity: 4}},
+		"/csgo Pizza\n4* Pho\n3* Rice":  {{Label: "Pizza", Rarity: 5}, {Label: "Pho", Rarity: 4}, {Label: "Rice", Rarity: 3}},
+		"/csgo@testbot\nPizza\n3★ Rice": {{Label: "Pizza", Rarity: 5}, {Label: "Rice", Rarity: 3}},
+	} {
+		got = nil
+		rb := installRandom(t, 999)
+		update := testutil.NewPrivateMessage(7, text)
+		// Telegram ends the command entity before a newline; the fixture ends
+		// it only at a space or "@".
+		update.Message.Entities[0].Length = strings.IndexAny(text, " \n")
+		rb.Bot.ProcessUpdate(context.Background(), update)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%q: items = %+v, want %+v", text, got, want)
+		}
 	}
 }
 

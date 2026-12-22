@@ -131,6 +131,12 @@ func TestArgAfterCommand(t *testing.T) {
 		{"/cmd@bot word", "word"},
 		{"/cmd two words", "two words"},
 		{"/cmd  two   words  ", "two   words"},
+		{"/cmd\nword", "word"},
+		{"/cmd@bot\nword", "word"},
+		{"/cmd\tword", "word"},
+		{"/cmd\u00a0word", "word"},
+		{"/cmd\n", ""},
+		{"/cmd\nfirst line\nsecond line", "first line\nsecond line"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.in, func(t *testing.T) {

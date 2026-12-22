@@ -14,8 +14,10 @@ import (
 
 const randomUsage = "Usage: /random <option,...>"
 
+// splitWheelOptions returns the options in arg, separated by commas or given
+// one per line, trimmed and without the blank ones.
 func splitWheelOptions(arg string) []string {
-	parts := strings.Split(arg, ",")
+	parts := strings.FieldsFunc(arg, func(r rune) bool { return r == ',' || r == '\n' })
 	out := make([]string, 0, len(parts))
 	for _, part := range parts {
 		if option := strings.TrimSpace(part); option != "" {

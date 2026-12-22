@@ -100,15 +100,17 @@ the label drawn onto the moving card. It posts `Wishing...` while it renders
 and falls back to a text reply such as `★★★★★ Pizza` if rendering or the
 upload fails. Every option is equally likely, as with `/random`; the rarity
 only sets what the animation and reply show. Options are 5★ by default;
-prefix `4*` or `3*` to lower one, e.g. `/gacha Pizza, 4* Pho, 3* Rice`.
+prefix `4*` (or `4★`) or `3*` to lower one, e.g. `/gacha Pizza, 4* Pho, 3* Rice`.
+All these commands also take one option per line instead of commas.
 
 The unlisted `/genshin` takes the same input and draws the Genshin-style
 meteor wish as a 7-second `640x360` MP4 from pre-rendered clips embedded in
 the binary. It posts `Wishing...` while it renders and has the same text
 fallback.
 
-The unlisted `/csgo` turns every option into an item card (gold 5★, purple
-4★, blue 3★) on a reel that spins and stops on the winner, as a 7-second `640x360` MP4. It posts `Opening...` while
+The unlisted `/csgo` fills a reel with the options as item cards (gold
+5★, purple 4★, blue 3★; a long list shows only some of them) that spins and
+stops on the winner, as a 7-second `640x360` MP4. It posts `Opening...` while
 it renders and has the same text fallback.
 
 ## 1. MongoDB Atlas (M0)

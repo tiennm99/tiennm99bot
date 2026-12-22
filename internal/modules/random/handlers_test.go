@@ -73,6 +73,13 @@ func TestRandom_IgnoresEmptySegments(t *testing.T) {
 	}
 }
 
+func TestSplitWheelOptions_CommasAndLines(t *testing.T) {
+	got := splitWheelOptions("Alice\r\nBob, Carol\n\n , Dave Smith\n")
+	if want := []string{"Alice", "Bob", "Carol", "Dave Smith"}; !slices.Equal(got, want) {
+		t.Errorf("splitWheelOptions() = %q, want %q", got, want)
+	}
+}
+
 func TestWheelOfNames_UsageWhenMissingOptions(t *testing.T) {
 	for _, text := range []string{"/wheelofnames", "/wheelofnames , ,"} {
 		t.Run(text, func(t *testing.T) {
