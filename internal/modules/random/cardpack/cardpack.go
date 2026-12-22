@@ -1,8 +1,9 @@
 // Package cardpack renders the /gacha card-pack wish in process. A clip per
 // rarity, pre-rendered in Blender by scripts/blender/gacha-pack.py, plays the
-// whole opening: a foil pack turns once and is torn down its right side,
-// light and sparks pour out, the pack slides off the card, and the card spins
-// toward the camera and lands face up with its rank letter and stars. Go draws the label onto the moving card, following the
+// whole opening: a foil pack turns once and a strip is torn off its right
+// side, the light of the card inside shines out, the pack is pulled off the
+// card, and the card spins toward the camera and lands face up with its rank
+// letter and stars. Go draws the label onto the moving card, following the
 // card corners the script tracked for every frame, and adds the flashes and
 // glints on top. ffmpeg decodes the clip and encodes the result.
 package cardpack
@@ -16,10 +17,7 @@ import (
 	"image/color"
 	"math"
 	"math/rand/v2"
-	"strings"
 	"time"
-
-	"golang.org/x/text/unicode/norm"
 
 	"github.com/tiennm99/tiennm99bot/internal/modules/random/frames"
 )
@@ -31,6 +29,41 @@ const (
 	FPS             = 30
 	DurationSeconds = 7
 	frameCount      = FPS * DurationSeconds
+)
+
+// The card's size and corner radius in card units. They must match CARD_W,
+// CARD_H and CARD_RADIUS in scripts/blender/gacha-pack.py.
+const (
+	cardW      = 2.4
+	cardH      = 3.36
+	cardRadius = 0.15
+)
+
+// When and where the stars are stamped onto the card: star i of n appears
+// starsStart + i*starStep seconds in, in a row centred across the card. They
+// must match STARS_START, STAR_STEP, the spacing in build_card and STARS_Z in
+// scripts/blender/gacha-pack.py.
+const (
+	starsStart  = 4.30
+	starStep    = 0.14
+	starSpacing = 0.4   // card units
+	starsZ      = -0.98 // card units up from the card's centre
+	// starFlare is the time from a star appearing to its flash of light, when
+	// it has grown to full size.
+	starFlare = 0.12
+)
+
+// starLight is the warm light of the stars, the same at every rarity.
+var starLight = color.NRGBA{0xff, 0xb4, 0x30, 0xff}
+
+// Light from behind the card reaches its face at cardThrough of its strength,
+// so the rank letter and label stay readable. The landing flash hits the face
+// in full until fullHit seconds after the landing, then eases to that share
+// by hitFaded.
+const (
+	cardThrough = 0.3
+	fullHit     = 0.07
+	hitFaded    = 0.15
 )
 
 // renderTimeout bounds one wish; a render takes a second or two.
@@ -73,7 +106,7 @@ var looks = map[int]look{
 // silent H.264 MP4 of Width x Height, DurationSeconds long. seed places the
 // glints, so two rolls of the same label differ a little.
 func Render(ctx context.Context, label string, rarity int, seed uint64) ([]byte, error) {
-	label = norm.NFC.String(strings.TrimSpace(label))
+	label = frames.CleanLabel(label)
 	if label == "" {
 		return nil, errors.New("cardpack: label empty")
 	}
@@ -93,7 +126,7 @@ func Render(ctx context.Context, label string, rarity int, seed uint64) ([]byte,
 	if err != nil {
 		return nil, err
 	}
-	o := &overlay{look: lk, track: t, label: tex, glints: placeGlints(t, lk, seed)}
+	o := &overlay{look: lk, track: t, label: tex, glints: placeGlints(t, lk, seed), stars: rarity}
 
 	ctx, cancel := context.WithTimeout(ctx, renderTimeout)
 	defer cancel()
@@ -123,6 +156,7 @@ type overlay struct {
 	track  *track
 	label  *labelTexture
 	glints []glint
+	stars  int
 }
 
 func (o *overlay) pipe(clip *frames.Clip, encoder *frames.Encoder) error {
@@ -146,24 +180,71 @@ func (o *overlay) compose(dst *image.RGBA, index int) {
 	o.drawLabel(dst, f)
 	o.drawGlints(dst, f, t)
 	o.drawFlashes(dst, f, t)
+	o.drawStarGlints(dst, f, t)
 }
 
-// drawFlashes adds the burst of light where the pack tears and the bigger
-// one as the card lands, in a single pass over the frame.
+// drawFlashes adds the flash as the card lands and the glow of each star as it
+// is stamped on, in a single pass over the frame. The landing flash and the
+// pulse with the fifth star shine from behind the card. The clip has the light
+// of the tear in it already.
 func (o *overlay) drawFlashes(dst *image.RGBA, f trackFrame, t float64) {
 	var glows []glow
 	wash := 0.0
-	if a := pulse(t, o.track.Tear+0.03, 0.04, 0.35) * o.look.flash * 0.8; a > flashCutoff {
-		x, y := o.track.TearAt[0], o.track.TearAt[1]
-		glows = append(glows, newGlow(x, y, Width*0.75, o.look.glow, a), newGlow(x, y, Width*0.3, o.look.core, a))
-	}
 	if a := pulse(t, o.track.Land, 0.03, 0.45) * o.look.flash; a > flashCutoff {
 		x, y := f.Card.centre()
-		glows = append(glows, newGlow(x, y, Height*0.9, o.look.glow, a*0.8), newGlow(x, y, Width*0.55, o.look.core, a))
-		wash = a * 0.45
+		glows = append(glows, newGlow(x, y, Height*0.9, o.look.glow, a*0.45).behind(), newGlow(x, y, Width*0.55, o.look.core, a).behind())
+		wash = a * 0.12
 	}
+	glows = append(glows, o.starGlows(f, t)...)
 	if len(glows) > 0 {
-		screenLights(dst, glows, color.NRGBA{0xff, 0xff, 0xff, 0xff}, wash)
+		through := 1 - (1-cardThrough)*smoothstep(fullHit, hitFaded, t-o.track.Land)
+		screenLights(dst, glows, color.NRGBA{0xff, 0xff, 0xff, 0xff}, wash, newCardMask(f.Card, through))
+	}
+}
+
+// starPulse is how brightly star i flares at time t, 0 to 1.
+func starPulse(i int, t float64) float64 {
+	return pulse(t, starsStart+float64(i)*starStep+starFlare, 0.05, 0.16)
+}
+
+// starAt is where star i of the card's stars is on screen.
+func (o *overlay) starAt(f trackFrame, i int) (x, y float64) {
+	u := 0.5 + (float64(i)-float64(o.stars-1)/2)*starSpacing/cardW
+	return squareToQuad(f.Card).apply(u, 0.5-starsZ/cardH)
+}
+
+// starGlows is the light of the stars at time t: a warm glow on each as it is
+// stamped on, a wider one on the last, and at five stars a pulse of the
+// rarity colour behind the card with it.
+func (o *overlay) starGlows(f trackFrame, t float64) []glow {
+	var glows []glow
+	for i := range o.stars {
+		a := starPulse(i, t)
+		if a <= flashCutoff {
+			continue
+		}
+		x, y := o.starAt(f, i)
+		last := i == o.stars-1
+		radius := 90.0
+		if last {
+			radius = 160
+		}
+		glows = append(glows, newGlow(x, y, radius, starLight, a))
+		if last && o.stars == 5 {
+			cx, cy := f.Card.centre()
+			glows = append(glows, newGlow(cx, cy, Height*0.9, o.look.glow, a*0.7*o.look.flash).behind())
+		}
+	}
+	return glows
+}
+
+// drawStarGlints flares a glint on each star as it is stamped on.
+func (o *overlay) drawStarGlints(dst *image.RGBA, f trackFrame, t float64) {
+	for i := range o.stars {
+		if a := starPulse(i, t); a > flashCutoff {
+			x, y := o.starAt(f, i)
+			drawStarGlint(dst, x, y, 45, 0, o.look.core, a)
+		}
 	}
 }
 
@@ -244,7 +325,7 @@ func (o *overlay) drawGlints(dst *image.RGBA, f trackFrame, t float64) {
 // drawStarGlint adds a four-pointed glint: a hot core and two crossed,
 // tapering streaks.
 func drawStarGlint(dst *image.RGBA, cx, cy, size, angle float64, c color.NRGBA, strength float64) {
-	screenLights(dst, []glow{newGlow(cx, cy, size*0.35, c, strength*0.9)}, c, 0)
+	screenLights(dst, []glow{newGlow(cx, cy, size*0.35, c, strength*0.9)}, c, 0, nil)
 	cos, sin := math.Cos(angle), math.Sin(angle)
 	box := image.Rect(int(cx-size), int(cy-size), int(cx+size)+1, int(cy+size)+1).Intersect(dst.Bounds())
 	width := math.Max(0.8, size*0.035)

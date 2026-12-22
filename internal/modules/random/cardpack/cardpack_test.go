@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"image"
+	"image/color"
 	"math"
 	"os/exec"
 	"strconv"
@@ -42,8 +43,8 @@ func TestTracksMatchTheClips(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !(0 < tr.Tear && tr.Tear < tr.Land && tr.Land < DurationSeconds-2) {
-			t.Fatalf("rarity %d: tear %v and land %v out of order", rarity, tr.Tear, tr.Land)
+		if !(0 < tr.Land && tr.Land < DurationSeconds-2) {
+			t.Fatalf("rarity %d: the card lands at %v", rarity, tr.Land)
 		}
 		// The card shows its back before it spins and its face at the end,
 		// with the label fully in.
@@ -92,6 +93,191 @@ func TestPaintLabelWrapsLongLabels(t *testing.T) {
 		if long.glyphs.AlphaAt(x, 0).A != 0 || long.glyphs.AlphaAt(x, b.Dy()-1).A != 0 {
 			t.Fatal("glyphs reach the texture edge")
 		}
+	}
+}
+
+func TestLabelLayouts(t *testing.T) {
+	// Only an ellipsis or a broken word changes the text of the joined lines.
+	for label, want := range map[string]string{
+		"Phở bò tái chín":  "Phở bò tái chín",
+		"Hủ tiếu Nam Vang": "Hủ tiếu / Nam Vang",
+		"Đi ăn lẩu nướng Hàn Quốc ở quận 1 rồi đi xem phim với cả nhóm": "",
+		"ỄẬỞ Ệ": "ỄẬỞ Ệ",
+	} {
+		lines, _, err := frames.FitLabel(label, texW*labelWidth, labelSteps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(lines, " / "); want != "" && got != want {
+			t.Errorf("%q is laid out as %q, want %q", label, got, want)
+		}
+		if got := strings.Join(lines, " "); got != label {
+			t.Errorf("%q was cut to %q", label, got)
+		}
+		tex, err := paintLabel(label, looks[5])
+		if err != nil {
+			t.Fatal(err)
+		}
+		b := tex.glyphs.Bounds()
+		for y := range b.Dy() {
+			for x := range b.Dx() {
+				border := x == 0 || y == 0 || x == b.Dx()-1 || y == b.Dy()-1
+				if border && tex.glyphs.AlphaAt(x, y).A != 0 {
+					t.Fatalf("%q: glyphs reach the texture border at (%d, %d)", label, x, y)
+				}
+			}
+		}
+	}
+}
+
+func TestCardMaskHoldsBackLightFromBehindTheCard(t *testing.T) {
+	// A card seen square on at 100 pixels per unit, its corner at (150, 200).
+	card := quad{150, 200, 390, 200, 390, 536, 150, 536}
+	white := color.NRGBA{0xff, 0xff, 0xff, 0xff}
+	light := func(mask *cardMask) *image.RGBA {
+		dst := image.NewRGBA(image.Rect(0, 0, Width, Height))
+		glows := []glow{newGlow(270, 368, 600, white, 0.4).behind()}
+		screenLights(dst, glows, white, 0.2, mask)
+		return dst
+	}
+	open, masked := light(nil), light(newCardMask(card, cardThrough))
+	gain := func(img *image.RGBA, x, y int) float64 { return float64(img.RGBAAt(x, y).R) }
+
+	if share := gain(masked, 270, 368) / gain(open, 270, 368); math.Abs(share-cardThrough) > 0.06 {
+		t.Errorf("the card's centre gains %.2f of the light, want about %.2f", share, cardThrough)
+	}
+	// Just outside an edge, and inside the square corner the card rounds off.
+	for _, p := range []image.Point{{X: 146, Y: 368}, {X: 270, Y: 540}, {X: 151, Y: 201}, {X: 20, Y: 20}} {
+		if gain(masked, p.X, p.Y) != gain(open, p.X, p.Y) {
+			t.Errorf("the mask changes %v, off the card: %v, want %v", p, gain(masked, p.X, p.Y), gain(open, p.X, p.Y))
+		}
+	}
+	// Light in front of the card is not held back.
+	front := func(mask *cardMask) uint8 {
+		dst := image.NewRGBA(image.Rect(0, 0, Width, Height))
+		screenLights(dst, []glow{newGlow(270, 368, 90, white, 0.5)}, white, 0, mask)
+		return dst.RGBAAt(270, 368).R
+	}
+	if a, b := front(nil), front(newCardMask(card, cardThrough)); a != b {
+		t.Errorf("the mask dims light in front of the card: %d, want %d", b, a)
+	}
+}
+
+// The stars are gold on the blue 3-star card, so the clip itself shows where
+// they are.
+func TestStarPositionsMatchTheClip(t *testing.T) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg not on PATH")
+	}
+	tr, err := tracks[3]()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := assets.ReadFile("assets/pack-3.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	clip, err := frames.OpenClip(ctx, data, Width, Height, FPS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const index = 177 // 5.9 s: the stars are settled and no shine crosses them
+	frame := image.NewRGBA(image.Rect(0, 0, Width, Height))
+	for range index + 1 {
+		if err := clip.Next(frame); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cancel()
+	_ = clip.Close()
+
+	warmth := func(x, y float64) int {
+		p := frame.RGBAAt(int(x), int(y))
+		return int(p.R) - int(p.B)
+	}
+	o := &overlay{look: looks[3], track: tr, stars: 3}
+	for i := range 3 {
+		x, y := o.starAt(tr.Frames[index], i)
+		if got := warmth(x, y); got < 40 {
+			t.Errorf("star %d: the clip is not gold at (%.0f, %.0f): red - blue = %d", i, x, y, got)
+		}
+		if i == 0 {
+			continue
+		}
+		px, py := o.starAt(tr.Frames[index], i-1)
+		if got := warmth((x+px)/2, (y+py)/2); got > 0 {
+			t.Errorf("the gap before star %d is gold: red - blue = %d", i, got)
+		}
+	}
+}
+
+func TestStarGlowsFollowTheStars(t *testing.T) {
+	for _, stars := range []int{3, 4, 5} {
+		tr, err := tracks[stars]()
+		if err != nil {
+			t.Fatal(err)
+		}
+		o := &overlay{look: looks[stars], track: tr, stars: stars}
+		at := func(seconds float64) (trackFrame, []glow) {
+			f := tr.Frames[int(math.Round(seconds*FPS))]
+			return f, o.starGlows(f, seconds)
+		}
+		if _, glows := at(starsStart); len(glows) != 0 {
+			t.Fatalf("%d stars: light before the first star has landed: %+v", stars, glows)
+		}
+		if _, glows := at(6.5); len(glows) != 0 {
+			t.Fatalf("%d stars: light long after the last star: %+v", stars, glows)
+		}
+		lastX := 0.0
+		for i := range stars {
+			peak := starsStart + float64(i)*starStep + starFlare + 0.05
+			f, glows := at(peak)
+			x, y := o.starAt(f, i)
+			if x <= lastX || !inside(f.Card, x, y) {
+				t.Fatalf("%d stars: star %d at (%v, %v) is out of order or off the card", stars, i, x, y)
+			}
+			lastX = x
+			last := i == stars-1
+			var on, behind int
+			for _, g := range glows {
+				if g.behindCard {
+					behind++
+				} else if g.cx == x && g.cy == y {
+					on++
+					if (g.radius > 90) != last {
+						t.Errorf("%d stars: star %d glows with radius %v", stars, i, g.radius)
+					}
+				}
+			}
+			if on != 1 {
+				t.Errorf("%d stars: star %d has %d glows at its flash", stars, i, on)
+			}
+			if wantPulse := last && stars == 5; (behind == 1) != wantPulse || behind > 1 {
+				t.Errorf("%d stars: star %d sets off %d pulses behind the card", stars, i, behind)
+			}
+		}
+	}
+}
+
+// BenchmarkLandingFlash compares the landing flash with and without the mask.
+func BenchmarkLandingFlash(b *testing.B) {
+	tr, err := tracks[5]()
+	if err != nil {
+		b.Fatal(err)
+	}
+	f := tr.Frames[127]
+	x, y := f.Card.centre()
+	white := color.NRGBA{0xff, 0xff, 0xff, 0xff}
+	glows := []glow{newGlow(x, y, Height*0.9, white, 0.4).behind(), newGlow(x, y, Width*0.55, white, 0.4).behind()}
+	dst := image.NewRGBA(image.Rect(0, 0, Width, Height))
+	for name, through := range map[string]float64{"open": 1, "masked": cardThrough} {
+		b.Run(name, func(b *testing.B) {
+			for b.Loop() {
+				screenLights(dst, glows, white, 0.2, newCardMask(f.Card, through))
+			}
+		})
 	}
 }
 

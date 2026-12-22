@@ -7,12 +7,38 @@ image's ffmpeg. No other service is involved.
 | --- | --- | --- |
 | `/wheelofnames` | `internal/modules/random/wheel` | Blender layers (stage, rim, hub, pointer, peg, light and clear-coat maps) plus segments, labels, bulbs, and confetti drawn in Go. The spin is a physics simulation: a hand push, friction and drag, pegs striking a sprung flapper, sometimes a rock back off the last peg |
 | `/genshin` | `internal/modules/random/genshin` | One Blender clip per rarity (meteor over a night sea, then the 3D rank emblem) with the flash, shake, label, and stars drawn over it in Go |
-| `/gacha` | `internal/modules/random/cardpack` | One Blender clip per rarity (a foil pack with a moon-and-cat emblem turns once, is torn down its right side, and slides off the card, which spins and lands face up with its rank letter and stars on a guilloché face) plus a per-frame track of the card's corners. Go warps the label onto the moving card with it, lit by the face's shine sweep, and adds the flashes and glints |
-| `/csgo` | `internal/modules/random/caseopen` | Drawn entirely in Go: a reel of item cards with motion blur |
+| `/gacha` | `internal/modules/random/cardpack` | One Blender clip per rarity (a foil pack with a moon-and-cat emblem turns once, has a strip torn off its right side so the light inside gets out, and is pulled off the card, which spins and lands face up with its rank letter and stars on a guilloché face) plus a per-frame track of the card's corners. Go warps the label onto the moving card with it, lit by the face's shine sweep, and adds the landing flash, a glow on each star as it lands, and the glints |
+| `/csgo` | `internal/modules/random/caseopen` | Drawn entirely in Go: a reel of item cards with motion blur, then the winning card moves to the centre with effects that grow with its rarity |
 
-Shared drawing (the embedded Noto Sans font, text layout and glow, stars, the
+Shared drawing (the embedded label fonts, text layout and glow, stars, the
 ffmpeg encoder) lives in `internal/modules/random/frames`. Every clip is a
 silent H.264 MP4, which Telegram plays as an animation.
+
+## Label text
+
+`frames.Face` draws text with Noto Sans Bold and falls back to Noto Emoji Bold,
+in one colour, for the emoji and symbols Noto Sans lacks. Every label goes
+through `frames.CleanLabel` first: it turns `★` into the star emoji, drops
+emoji joiners and skin tones, and replaces each run of characters neither font
+has (Chinese, Thai and so on) with one `?`. The Telegram caption always keeps
+the original text. `frames.FitLabel` picks the font size and line breaks from
+a list of layouts to try, keeping words whole and the lines balanced.
+
+`NotoEmoji-Bold.ttf` is made from the variable font in the
+[google/fonts](https://github.com/google/fonts/tree/main/ofl/notoemoji)
+repository: fixed at weight 700, with the layout features and hinting removed
+because the Go renderer uses neither. To make it again, download
+`NotoEmoji[wght].ttf` from there, then run:
+
+```sh
+uvx --from fonttools fonttools varLib.instancer 'NotoEmoji[wght].ttf' wght=700 -o bold.ttf
+uvx --from fonttools pyftsubset bold.ttf --unicodes='*' --layout-features='' \
+  --no-hinting --output-file=NotoEmoji-Bold.ttf
+```
+
+Both fonts are under the SIL Open Font License, with the licence text beside
+them in `internal/modules/random/frames/assets`. Noto Emoji declares no
+Reserved Font Name, so the modified file keeps its name.
 
 ## Regenerate the Blender assets
 
@@ -23,13 +49,32 @@ changing a scene in `scripts/blender/`:
 ```sh
 scripts/gen-assets.sh wheel     # seconds
 scripts/gen-assets.sh genshin   # several minutes
-scripts/gen-assets.sh gacha     # about half an hour
+scripts/gen-assets.sh gacha     # a few hours on a CPU
 scripts/gen-assets.sh --out .tmp/assets wheel   # review before replacing
 ```
 
-It needs Blender 4.2 or newer (Eevee) and ffmpeg; set `BLENDER` to a Blender
-that is not on `PATH`. Geometry and timing shared between a scene and its Go
+It needs Blender 5 or newer and ffmpeg; set `BLENDER` to a Blender that is not
+on `PATH`. Geometry and timing shared between a scene and its Go
 renderer are noted at the top of both files; change them together.
+
+`gacha-pack.py` renders on the GPU when Cycles can use one and warns when it
+falls back to the CPU. An AMD GPU needs the HIP runtime (`libamdhip64-7` on
+Ubuntu). `--device gpu` fails instead of falling back, and `--device cpu`
+(`GACHA_DEVICE=cpu` for `gen-assets.sh`) forces the CPU; use it if the GPU
+hangs or resets during a render.
+
+The `/gacha` pack is not keyframed. `foil_sim.py` simulates it as thin foil,
+welded at the seals and filled, whose strip is pulled off along the tear line;
+`gacha-pack.py` moves the hold on the pack, the pull on the strip and the card,
+and renders the result with Cycles, so the light is path traced. To try a
+change quickly, keep the simulated foil and render a few small frames. Delete
+the `--foil` folder after changing the pack's shape or motion, or the old foil
+is reused:
+
+```sh
+blender -b --factory-startup -P scripts/blender/gacha-pack.py -- --rarity 5 \
+  --out .tmp/gacha/look --foil .tmp/gacha/foil --frames 50,62,72,122 --percent 50
+```
 
 ## Review a change
 

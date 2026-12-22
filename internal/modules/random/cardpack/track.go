@@ -7,16 +7,13 @@ import (
 )
 
 // track is what scripts/blender/gacha-pack.py writes beside each clip: where
-// the card is on every frame, so the label can be drawn onto it, and when the
-// pack tears and the card lands, so the flashes line up with the clip.
+// the card is on every frame, so the label can be drawn onto it, and when it
+// lands, so the flash lines up with the clip.
 type track struct {
 	Width  int     `json:"width"`
 	Height int     `json:"height"`
 	FPS    int     `json:"fps"`
-	Tear   float64 `json:"tear"`
 	Land   float64 `json:"land"`
-	// TearAt is where the pack tears on screen, in output pixels.
-	TearAt [2]float64 `json:"tearAt"`
 	// LabelUV is the label box in card UVs: left, top, right, bottom, with v
 	// running up the card. The face's shine sweep is laid out in these UVs.
 	LabelUV [4]float64   `json:"labelUV"`

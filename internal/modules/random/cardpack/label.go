@@ -30,43 +30,37 @@ type labelTexture struct {
 	glyphs *image.Alpha
 }
 
-// labelSizes are the font sizes tried for a one-line label, as fractions of
-// the box height; longer labels wrap onto two lines at twoLineSize.
-var labelSizes = []float64{0.6, 0.52, 0.45}
-
 const (
-	twoLineSize   = 0.38
-	twoLineHeight = 1.12
+	// labelLineHeight is the distance between baselines, in font sizes.
+	labelLineHeight = 1.12
 	// labelWidth is how much of the box width the text may fill.
 	labelWidth = 0.92
 )
 
-func paintLabel(label string, look look) (*labelTexture, error) {
-	width := texW * labelWidth
-	var (
-		face  font.Face
-		lines []string
-		size  float64
-		err   error
-	)
-	for _, fraction := range labelSizes {
-		size = texH * fraction
-		if face, err = frames.Face(size); err != nil {
-			return nil, err
-		}
-		if frames.TextWidth(face, label) <= width {
-			lines = []string{label}
-			break
-		}
-		_ = face.Close()
-		face = nil
+// labelSteps are the layouts tried for a label, largest first: one line, then
+// two, then three. Three lines at the first of their sizes just fill the box.
+var labelSteps = func() []frames.FitStep {
+	var steps []frames.FitStep
+	for percent := 60; percent >= 40; percent -= 2 {
+		steps = append(steps, frames.FitStep{Size: texH * float64(percent) / 100, MaxLines: 1})
 	}
-	if face == nil {
-		size = texH * twoLineSize
-		if face, err = frames.Face(size); err != nil {
-			return nil, err
-		}
-		lines = frames.WrapText(face, label, width, 2)
+	for _, percent := range []float64{40, 37, 34} {
+		steps = append(steps, frames.FitStep{Size: texH * percent / 100, MaxLines: 2})
+	}
+	for _, percent := range []float64{28, 25} {
+		steps = append(steps, frames.FitStep{Size: texH * percent / 100, MaxLines: 3})
+	}
+	return steps
+}()
+
+func paintLabel(label string, look look) (*labelTexture, error) {
+	lines, size, err := frames.FitLabel(label, texW*labelWidth, labelSteps)
+	if err != nil {
+		return nil, err
+	}
+	face, err := frames.Face(size)
+	if err != nil {
+		return nil, err
 	}
 	defer func() { _ = face.Close() }()
 
@@ -74,7 +68,7 @@ func paintLabel(label string, look look) (*labelTexture, error) {
 	glyphs := image.NewAlpha(bounds)
 	metrics := face.Metrics()
 	ascent, descent := float64(metrics.Ascent)/64, float64(metrics.Descent)/64
-	lineHeight := size * twoLineHeight
+	lineHeight := size * labelLineHeight
 	block := lineHeight*float64(len(lines)-1) + ascent + descent
 	baseline := texPad + (texH-block)/2 + ascent
 	drawer := font.Drawer{Dst: glyphs, Src: image.Opaque, Face: face}
@@ -155,7 +149,8 @@ func (o *overlay) warpRows(dst *image.RGBA, f trackFrame, toBox homography, ligh
 			// The shine band crossing the face lights the glyphs too.
 			cu := uv[0] + u*(uv[2]-uv[0])
 			cv := uv[1] + v*(uv[3]-uv[1])
-			shine := smoothstep(0.09, 0, math.Abs(cu+0.45*cv-f.Sweep)) * glyph * 0.85
+			band := smoothstep(0.18, 0, math.Abs(cu+0.45*cv-f.Sweep))
+			shine := band * band * glyph * 0.6
 			px := dst.Pix[dst.PixOffset(x, y):]
 			for i, c := range [3]float64{r, g, b} {
 				lit := math.Min(255, c*light+shine*255)

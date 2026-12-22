@@ -1,10 +1,11 @@
 #!/usr/bin/env sh
 # Regenerates the Blender-made assets the bot embeds, writing them straight
-# into each renderer's assets/ folder. Needs Blender 4.2 or newer (Eevee) and
-# ffmpeg; set BLENDER to use a Blender that is not on PATH.
+# into each renderer's assets/ folder. Needs Blender 5 or newer and ffmpeg; set
+# BLENDER to use a Blender that is not on PATH. GACHA_DEVICE=cpu keeps the
+# gacha render off the GPU.
 #
 #   scripts/gen-assets.sh genshin   the /genshin wish clips (several minutes)
-#   scripts/gen-assets.sh gacha     the /gacha card-pack clips and tracks (about half an hour)
+#   scripts/gen-assets.sh gacha     the /gacha card-pack clips and tracks (a few hours on a CPU)
 #   scripts/gen-assets.sh wheel     the /wheelofnames layers (seconds)
 #   scripts/gen-assets.sh all       all three
 #
@@ -17,7 +18,7 @@ blender=${BLENDER:-blender}
 out=""
 
 usage() {
-  sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 2
 }
 
@@ -56,8 +57,14 @@ gacha() {
   mkdir -p "$dest" "$root/.tmp"
   scratch=$(mktemp -d "$root/.tmp/gacha-frames.XXXXXX")
   for rarity in 3 4 5; do
-    "$blender" -b --factory-startup -P "$root/scripts/blender/gacha-pack.py" -- \
-      --rarity "$rarity" --out "$scratch/$rarity"
+    # The closed pack looks the same at every rarity, so its frames are rendered
+    # once; the simulated foil is shared too.
+    mkdir -p "$scratch/$rarity"
+    [ "$rarity" = 3 ] || cp "$scratch"/3/frame-00[0-3]?.png "$scratch/$rarity/"
+    PYTHONDONTWRITEBYTECODE=1 "$blender" -b --factory-startup --python-exit-code 1 \
+      -P "$root/scripts/blender/gacha-pack.py" -- \
+      --rarity "$rarity" --out "$scratch/$rarity" --foil "$scratch/foil" --missing \
+      --device "${GACHA_DEVICE:-auto}"
     ffmpeg -hide_banner -loglevel error -y -framerate 30 -start_number 1 \
       -i "$scratch/$rarity/frame-%04d.png" \
       -c:v libx264 -preset slow -crf 20 -pix_fmt yuv420p -movflags +faststart \
