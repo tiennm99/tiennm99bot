@@ -243,7 +243,8 @@ def use_device(scene, device):
         for d in prefs.devices:
             d.use = d.type == backend
         scene.cycles.device = "GPU"
-        scene.cycles.denoising_use_gpu = True
+        # Denoising on the GPU hangs a Radeon 780M until the driver resets it.
+        scene.cycles.denoising_use_gpu = False
         print(f"rendering on the GPU: {', '.join(d.name for d in gpus)} ({backend})")
         return
     if device == "gpu":
