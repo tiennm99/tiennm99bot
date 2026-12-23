@@ -75,12 +75,12 @@ func shortCommitSHA(value string) string {
 	return value
 }
 
-// resolveCommitSHA returns the commit identifier for the deploy notification.
+// resolveCommitSHA returns the short commit hash for the deploy notification.
 // Coolify injects SOURCE_COMMIT into the container environment at runtime, so
 // prefer it; fall back to Go's embedded VCS revision for local builds; and when
 // neither is set, report "unknown" so the owner still gets the startup DM.
 func resolveCommitSHA(envSourceCommit string) string {
-	if s := strings.TrimSpace(envSourceCommit); s != "" {
+	if s := shortCommitSHA(envSourceCommit); s != "" {
 		return s
 	}
 	if gitSHA != "" {

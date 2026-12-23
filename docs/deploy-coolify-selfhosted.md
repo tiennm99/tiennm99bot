@@ -173,8 +173,9 @@ it renders and has the same text fallback.
    double-fires crons. Prefer **stop-first redeploys** so two containers never
    overlap near a cron time.
 5. **deploynotify commit SHA:** `SOURCE_COMMIT` is a Coolify predefined
-   variable. The bot reads it at startup and DMs the owner on every boot;
-   outside Coolify (local `docker compose up`) it is unset and the DM shows
+   variable. The bot reads it at startup and DMs the owner its first 7
+   characters, tappable to copy, on every boot; outside Coolify (local
+   `docker compose up`) it is unset and the DM shows
    `unknown`. Keep "Include Source Commit in Build" disabled: that setting
    affects build args only, is not needed for this runtime path, and would
    invalidate Docker cache on every commit. Do not add `SOURCE_COMMIT` to

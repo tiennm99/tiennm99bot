@@ -1,5 +1,5 @@
 // Package deploynotify sends a Telegram DM to the bot owner on every startup,
-// announcing the running version (commit SHA). Mirrors the store-scraper-bot
+// announcing the running version (short commit SHA, tap to copy). Mirrors the store-scraper-bot
 // behaviour: fire once per boot, no dedup. The SHA comes from the SOURCE_COMMIT
 // runtime env (Coolify injects it); when unknown the caller passes "unknown"
 // rather than silencing the notice.
@@ -11,9 +11,11 @@ package deploynotify
 import (
 	"context"
 	"fmt"
+	"html"
 	"time"
 
 	"github.com/go-telegram/bot"
+	"github.com/go-telegram/bot/models"
 
 	"github.com/tiennm99/tiennm99bot/internal/log"
 )
@@ -68,22 +70,24 @@ func skipReason(cfg Config) string {
 	return ""
 }
 
-// renderMessage builds the DM text. Keep the format stable so the owner can
-// search their Telegram history by SHA.
+// renderMessage builds the DM as Telegram HTML. The SHA sits in <code> so
+// tapping it copies it. Keep the format stable so the owner can search their
+// Telegram history by SHA.
 func renderMessage(sha string) string {
-	return fmt.Sprintf("🚀 tiennm99bot deployed: %s", sha)
+	return fmt.Sprintf("🚀 tiennm99bot deployed: <code>%s</code>", html.EscapeString(sha))
 }
 
 // sendMessage routes through Config.Sender when set (tests); otherwise it
-// calls bot.SendMessage directly. Plain text — no parse_mode — so the SHA
-// renders verbatim even if it ever contained Markdown-special characters.
+// calls bot.SendMessage directly, with the HTML parse mode renderMessage
+// writes for.
 func sendMessage(ctx context.Context, cfg Config, text string) error {
 	if cfg.Sender != nil {
 		return cfg.Sender(ctx, cfg.OwnerID, text)
 	}
 	_, err := cfg.Bot.SendMessage(ctx, &bot.SendMessageParams{
-		ChatID: cfg.OwnerID,
-		Text:   text,
+		ChatID:    cfg.OwnerID,
+		Text:      text,
+		ParseMode: models.ParseModeHTML,
 	})
 	return err
 }

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"strings"
 	"testing"
+
+	"github.com/tiennm99/tiennm99bot/internal/testutil"
 )
 
 // recorder is a Sender that captures the last (chatID, text) it received and
@@ -81,12 +83,24 @@ func TestRun_SendFailureIsSwallowed(t *testing.T) {
 	}
 }
 
-func TestRenderMessage_ContainsSHA(t *testing.T) {
-	got := renderMessage("deadbeef")
-	if !strings.Contains(got, "deadbeef") {
-		t.Errorf("message %q missing SHA", got)
+func TestRenderMessage_SHAIsCopyable(t *testing.T) {
+	if got, want := renderMessage("deadbee"), "🚀 tiennm99bot deployed: <code>deadbee</code>"; got != want {
+		t.Errorf("message = %q, want %q", got, want)
 	}
-	if !strings.Contains(got, "tiennm99bot") {
-		t.Errorf("message %q missing bot name", got)
+	if got := renderMessage("<x>"); !strings.Contains(got, "<code>&lt;x&gt;</code>") {
+		t.Errorf("message = %q, want the value escaped", got)
+	}
+}
+
+// The real send path must ask for HTML, or the tags would show as text.
+func TestRun_SendsHTMLThroughTheBot(t *testing.T) {
+	rb := testutil.NewRecordingBot(t)
+	Run(context.Background(), Config{Bot: rb.Bot, OwnerID: 42, GitSHA: "deadbee"})
+	sent := rb.Sent()
+	if len(sent) != 1 {
+		t.Fatalf("sent %d messages, want 1", len(sent))
+	}
+	if got := sent[0].Form["parse_mode"]; got != "HTML" {
+		t.Errorf("parse_mode = %q, want HTML", got)
 	}
 }

@@ -16,8 +16,8 @@ func TestResolveCommitSHA(t *testing.T) {
 
 	// Coolify runtime env wins over the baked fallback.
 	gitSHA = "baked"
-	if got := resolveCommitSHA("  runtime-sha "); got != "runtime-sha" {
-		t.Errorf("env present: got %q, want trimmed runtime-sha", got)
+	if got := resolveCommitSHA("  0123456789abcdef "); got != "0123456" {
+		t.Errorf("env present: got %q, want the short 0123456", got)
 	}
 
 	// Empty env falls back to the VCS revision embedded by go build.
