@@ -87,16 +87,13 @@ func TestFactoriesRegistersBlacklistCommands(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Build blacklist: %v", err)
 	}
-	for _, name := range []string{
-		"blacklist", "blacklist_add", "blacklist_del", "blacklist_rules",
-		"blacklist_check", "whitelist_add", "whitelist_del", "whitelist_rnd",
-	} {
+	for _, name := range []string{"blacklist", "blacklist_rules", "whitelist"} {
 		if _, ok := reg.AllCommands[name]; !ok {
 			t.Fatalf("missing command %s", name)
 		}
 	}
-	if got := len(reg.AllCommands); got != 8 {
-		t.Fatalf("blacklist registered %d commands, want 8", got)
+	if got := len(reg.AllCommands); got != 3 {
+		t.Fatalf("blacklist registered %d commands, want 3", got)
 	}
 }
 

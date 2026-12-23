@@ -6,8 +6,9 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// Normalize converts user text to the single form used both as a storage key
-// and as matcher input. It returns ok=false when nothing comparable is left.
+// Normalize converts user text to the single form used as a storage key, so
+// variants of one text are one entry. It returns ok=false when nothing
+// comparable is left.
 //
 // The three steps, in this order:
 //

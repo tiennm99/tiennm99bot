@@ -48,6 +48,13 @@ type commandRetirement struct {
 // missed out of the views.
 var commandRetirements = []commandRetirement{
 	{cmds: []string{"monkeyd_crawl", "monkeyd_tags"}, markerKey: "migration:stats-delete-monkeyd-v1"},
+	{
+		cmds: []string{
+			"blacklist_add", "blacklist_del", "blacklist_check",
+			"whitelist_add", "whitelist_del", "whitelist_rnd",
+		},
+		markerKey: "migration:stats-delete-blacklist-subcommands-v1",
+	},
 }
 
 // deletedCommandMigrationRetries bounds the optimistic-lock retries when one

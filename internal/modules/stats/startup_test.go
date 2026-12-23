@@ -236,3 +236,56 @@ func assertMonkeydCommandsRetired(t *testing.T, provider storage.Provider) {
 		t.Fatalf("top users with late retired row = %+v err=%v", rows, err)
 	}
 }
+
+// The removed blacklist and whitelist subcommands keep their rows as hidden
+// history, while the surviving commands that share their prefix stay visible.
+func TestInitStore_RetiresBlacklistSubcommandStats(t *testing.T) {
+	ctx := context.Background()
+	provider := storage.NewMemoryProvider()
+	statsColl := provider.Collection("stats")
+	systemColl := provider.Collection(systemstate.CollectionName)
+	docs := storage.Typed[usageEntry](statsColl)
+
+	retired := []string{
+		"blacklist_add", "blacklist_del", "blacklist_check",
+		"whitelist_add", "whitelist_del", "whitelist_rnd",
+	}
+	kept := []string{"blacklist", "blacklist_rules", "whitelist"}
+	for _, cmd := range append(append([]string{}, retired...), kept...) {
+		for _, entry := range []usageEntry{
+			{Cmd: cmd, N: 2},
+			{Cmd: cmd, UserID: 7, Username: "alice", N: 3},
+		} {
+			if err := docs.Put(ctx, usageKey(cmd, entry.UserID), entry); err != nil {
+				t.Fatalf("seed %s: %v", cmd, err)
+			}
+		}
+	}
+
+	for run := range 2 {
+		if err := InitStore(ctx, statsColl, systemColl); err != nil {
+			t.Fatalf("InitStore run %d: %v", run+1, err)
+		}
+	}
+
+	check := func(cmds []string, deleted bool) {
+		for _, cmd := range cmds {
+			for _, uid := range []int64{0, 7} {
+				got, _, err := docs.Get(ctx, usageKey(cmd, uid))
+				if err != nil || got.Deleted != deleted {
+					t.Errorf("%s uid %d = %+v err=%v, want deleted=%v", cmd, uid, got, err, deleted)
+				}
+			}
+		}
+	}
+	check(retired, true)
+	check(kept, false)
+
+	rec, ok, err := systemstate.New(systemColl).Get(ctx, "migration:stats-delete-blacklist-subcommands-v1")
+	if err != nil || !ok || rec.Status != "complete" || rec.Count != 12 {
+		t.Fatalf("marker = %+v ok=%v err=%v, want complete count 12", rec, ok, err)
+	}
+	if rows, err := newUsageStore(statsColl).TopCommands(ctx, 10); err != nil || len(rows) != len(kept) {
+		t.Fatalf("top commands = %+v err=%v, want only %v", rows, err, kept)
+	}
+}

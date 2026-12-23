@@ -152,9 +152,9 @@ it renders and has the same text fallback.
   `assets.<symbol>.{quantity,base}`.
 - **`system`** holds one marker per completed one-time startup migration. Keep
   those records as audit history. The stats command renames and the
-  retirement of the removed `monkeyd` commands still run at startup and skip
-  once their marker is complete; earlier completed migrations were removed
-  from the code once production data was verified migrated.
+  retirement of the removed `monkeyd` and blacklist commands still run at
+  startup and skip once their marker is complete; earlier completed migrations
+  were removed from the code once production data was verified migrated.
 
 ## 2. Coolify
 

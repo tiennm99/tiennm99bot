@@ -1,12 +1,10 @@
-// Package blacklist implements a per-thread dictionary of forbidden text and a
-// companion list of exceptions that rescue false positives.
+// Package blacklist keeps two per-thread lists of text, a blacklist and a
+// whitelist, that a chat edits and reads through commands.
 //
-// The module is passive on purpose. It never reads ordinary chat messages and
-// never deletes, warns or restricts anyone: the lists are inert until
-// /blacklist_check (or /blacklist with an argument) asks about a specific text. Enforcement would need a
+// The module is passive on purpose: it never reads ordinary chat messages and
+// never deletes, warns or restricts anyone. Enforcement would need a
 // message-level hook the dispatcher does not have, privacy mode disabled in
 // BotFather, and group-admin delete rights — all deliberately out of scope.
-// Check is a pure function, so a future hook could call it unchanged.
 //
 // Scope is one thread: (Chat.ID, MessageThreadID), the same pair the lol module
 // keys subscriptions by. Entries added in one forum topic are invisible in the
@@ -24,7 +22,7 @@ import (
 //
 // The storage key holds the normalized form, so Text carries what the adder
 // actually typed — the only place the original casing and spacing survive, and
-// what /blacklist_rules shows.
+// what the listings show.
 type Entry struct {
 	Text      string `bson:"text"`      // as typed, for echoing back
 	OwnerID   int64  `bson:"ownerId"`   // who added it
@@ -46,60 +44,26 @@ func New(deps modules.Deps) modules.Module {
 	return modules.Module{
 		Commands: []modules.Command{
 			{
-				// The whole module behind one short name: bare it lists, with
-				// an argument it checks.
+				// Each list behind one short name: bare it lists, with an
+				// argument it adds the text or removes it if already there.
 				Name:        "blacklist",
 				Visibility:  modules.VisibilityPublic,
-				Description: "Check a text, or list both",
+				Description: "Add/remove a text, or list all",
 				Parameters:  "[text...]",
-				Handler:     s.handleShort,
+				Handler:     s.handleToggle(listBlack),
 			},
 			{
-				Name:        "blacklist_add",
+				Name:        "whitelist",
 				Visibility:  modules.VisibilityPublic,
-				Description: "Blacklist a text or a reply",
+				Description: "Add/remove a text, or list all",
 				Parameters:  "[text...]",
-				Handler:     s.handleAdd(listBlack),
-			},
-			{
-				Name:        "blacklist_del",
-				Visibility:  modules.VisibilityPublic,
-				Description: "Remove from the blacklist",
-				Parameters:  "<text...>",
-				Handler:     s.handleDel(listBlack),
-			},
-			{
-				Name:        "whitelist_add",
-				Visibility:  modules.VisibilityPublic,
-				Description: "Whitelist a text or a reply",
-				Parameters:  "[text...]",
-				Handler:     s.handleAdd(listWhite),
-			},
-			{
-				Name:        "whitelist_del",
-				Visibility:  modules.VisibilityPublic,
-				Description: "Remove from the whitelist",
-				Parameters:  "<text...>",
-				Handler:     s.handleDel(listWhite),
+				Handler:     s.handleToggle(listWhite),
 			},
 			{
 				Name:        "blacklist_rules",
 				Visibility:  modules.VisibilityPublic,
 				Description: "List both lists here",
 				Handler:     s.handleRules,
-			},
-			{
-				Name:        "blacklist_check",
-				Visibility:  modules.VisibilityPublic,
-				Description: "Check if a text is blacklisted",
-				Parameters:  "<text...>",
-				Handler:     s.handleCheck,
-			},
-			{
-				Name:        "whitelist_rnd",
-				Visibility:  modules.VisibilityPublic,
-				Description: "Random whitelist entry",
-				Handler:     s.handleWhitelistRandom,
 			},
 		},
 	}

@@ -507,11 +507,18 @@ func (s *mongoUsageStore) userIDByUsername(ctx context.Context, username string)
 
 // retiredCommands names commands removed from the bot. Their rows are kept
 // with deleted: true as history: /stock_dividend was split into the cash and
-// share dividend commands, and the monkeyd commands left with their module.
+// share dividend commands, the monkeyd commands left with their module, and
+// /blacklist and /whitelist took over from the add and delete commands.
 var retiredCommands = []string{
 	"stock_dividend",
 	"monkeyd_crawl",
 	"monkeyd_tags",
+	"blacklist_add",
+	"blacklist_del",
+	"blacklist_check",
+	"whitelist_add",
+	"whitelist_del",
+	"whitelist_rnd",
 }
 
 // isRetiredCommand reports whether cmd has been removed from the bot. Its rows

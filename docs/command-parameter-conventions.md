@@ -41,7 +41,7 @@ language or extra punctuation without a user-facing need.
 
 ```text
 /stock_buy <quantity> <ticker>
-/blacklist_del <text...>
+/blacklist [text...]
 /lol [date]
 /trongtruonghop [target...]
 /stats [users | user <username> | cmd <command_name>]
