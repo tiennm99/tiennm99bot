@@ -57,10 +57,11 @@ gacha() {
   mkdir -p "$dest" "$root/.tmp"
   scratch=$(mktemp -d "$root/.tmp/gacha-frames.XXXXXX")
   for rarity in 3 4 5; do
-    # The closed pack looks the same at every rarity, so its frames are rendered
-    # once; the simulated foil is shared too.
+    # The show is the same at every rarity until the cat first blinks (frame 108),
+    # so the frames before that are rendered once; the simulated foil is shared too.
     mkdir -p "$scratch/$rarity"
-    [ "$rarity" = 3 ] || cp "$scratch"/3/frame-00[0-3]?.png "$scratch/$rarity/"
+    [ "$rarity" = 3 ] ||
+      cp "$scratch"/3/frame-00??.png "$scratch"/3/frame-010[0-7].png "$scratch/$rarity/"
     PYTHONDONTWRITEBYTECODE=1 "$blender" -b --factory-startup --python-exit-code 1 \
       -P "$root/scripts/blender/gacha-pack.py" -- \
       --rarity "$rarity" --out "$scratch/$rarity" --foil "$scratch/foil" --missing \

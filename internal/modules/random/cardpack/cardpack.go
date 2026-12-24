@@ -1,11 +1,14 @@
 // Package cardpack renders the /gacha card-pack wish in process. A clip per
 // rarity, pre-rendered in Blender by scripts/blender/gacha-pack.py, plays the
-// whole opening: a foil pack turns once and a strip is torn off its right
-// side, the light of the card inside shines out, the pack is pulled off the
-// card, and the card spins toward the camera and lands face up with its rank
-// letter and stars. Go draws the label onto the moving card, following the
-// card corners the script tracked for every frame, and adds the flashes and
-// glints on top. ffmpeg decodes the clip and encodes the result.
+// whole opening: a foil pack with a cat's face on it turns once, a strip is torn
+// off its right side and the pack is pulled off the card. The card spins, stops
+// with the cat on its back staring at the camera, and the cat blinks twice; each
+// blink may change the light to the colour of a higher rarity. Then the card
+// snaps round to its face, its stars count up and the rank letter is stamped on
+// last. Go draws the label onto the moving card, following the card corners the
+// script tracked for every frame, and adds the light of the landing, the stars
+// and the rank stamp and the glints on top. ffmpeg decodes the clip and encodes
+// the result.
 package cardpack
 
 import (
@@ -44,8 +47,8 @@ const (
 // must match STARS_START, STAR_STEP, the spacing in build_card and STARS_Z in
 // scripts/blender/gacha-pack.py.
 const (
-	starsStart  = 4.30
-	starStep    = 0.14
+	starsStart  = 4.60
+	starStep    = 0.12
 	starSpacing = 0.4   // card units
 	starsZ      = -0.98 // card units up from the card's centre
 	// starFlare is the time from a star appearing to its flash of light, when
@@ -53,13 +56,18 @@ const (
 	starFlare = 0.12
 )
 
+// rankZ is the centre of the rank letter, in card units up from the card's
+// centre. It must match RANK_Z in scripts/blender/gacha-pack.py; when the
+// letter hits the card is in the track.
+const rankZ = 0.62
+
 // starLight is the warm light of the stars, the same at every rarity.
 var starLight = color.NRGBA{0xff, 0xb4, 0x30, 0xff}
 
 // Light from behind the card reaches its face at cardThrough of its strength,
 // so the rank letter and label stay readable. The landing flash hits the face
 // in full until fullHit seconds after the landing, then eases to that share
-// by hitFaded.
+// by hitFaded, long before the rank stamp sets off its own.
 const (
 	cardThrough = 0.3
 	fullHit     = 0.07
@@ -80,7 +88,9 @@ var assets embed.FS
 type look struct {
 	glow, core          color.NRGBA
 	textTop, textBottom color.NRGBA
-	flash               float64
+	flash               float64 // the light behind the card as it lands
+	rankFlash           float64 // the same light again as the rank letter hits
+	ring                bool    // whether the rank hit sends out a ring of light
 	glints              int
 }
 
@@ -88,17 +98,17 @@ var looks = map[int]look{
 	3: {
 		glow: color.NRGBA{0x40, 0x8c, 0xff, 0xff}, core: color.NRGBA{0xd9, 0xed, 0xff, 0xff},
 		textTop: color.NRGBA{0xff, 0xff, 0xff, 0xff}, textBottom: color.NRGBA{0xa8, 0xc8, 0xff, 0xff},
-		flash: 0.35, glints: 6,
+		flash: 0.30, glints: 5,
 	},
 	4: {
 		glow: color.NRGBA{0xa0, 0x50, 0xff, 0xff}, core: color.NRGBA{0xf2, 0xdc, 0xff, 0xff},
 		textTop: color.NRGBA{0xff, 0xff, 0xff, 0xff}, textBottom: color.NRGBA{0xdc, 0xb8, 0xff, 0xff},
-		flash: 0.5, glints: 10,
+		flash: 0.45, rankFlash: 0.35, glints: 10,
 	},
 	5: {
 		glow: color.NRGBA{0xff, 0x9c, 0x24, 0xff}, core: color.NRGBA{0xff, 0xf2, 0xcc, 0xff},
 		textTop: color.NRGBA{0xff, 0xfa, 0xe6, 0xff}, textBottom: color.NRGBA{0xff, 0xc4, 0x4a, 0xff},
-		flash: 0.7, glints: 16,
+		flash: 0.60, rankFlash: 0.70, ring: true, glints: 16,
 	},
 }
 
@@ -183,23 +193,60 @@ func (o *overlay) compose(dst *image.RGBA, index int) {
 	o.drawStarGlints(dst, f, t)
 }
 
-// drawFlashes adds the flash as the card lands and the glow of each star as it
-// is stamped on, in a single pass over the frame. The landing flash and the
-// pulse with the fifth star shine from behind the card. The clip has the light
-// of the tear in it already.
+// drawFlashes adds the flash as the card lands, the glow of each star as it is
+// stamped on and the light of the rank stamp, in a single pass over the frame.
+// The clip has the light of the tear and the blinks in it already.
 func (o *overlay) drawFlashes(dst *image.RGBA, f trackFrame, t float64) {
-	var glows []glow
-	wash := 0.0
-	if a := pulse(t, o.track.Land, 0.03, 0.45) * o.look.flash; a > flashCutoff {
-		x, y := f.Card.centre()
-		glows = append(glows, newGlow(x, y, Height*0.9, o.look.glow, a*0.45).behind(), newGlow(x, y, Width*0.55, o.look.core, a).behind())
-		wash = a * 0.12
-	}
+	glows, wash := o.burst(f, t)
 	glows = append(glows, o.starGlows(f, t)...)
+	glows = append(glows, o.rankGlows(f, t)...)
 	if len(glows) > 0 {
 		through := 1 - (1-cardThrough)*smoothstep(fullHit, hitFaded, t-o.track.Land)
 		screenLights(dst, glows, color.NRGBA{0xff, 0xff, 0xff, 0xff}, wash, newCardMask(f.Card, through))
 	}
+}
+
+// burst is the light behind the card as it lands and again as the rank letter
+// hits it, and the strength of the wash over the frame that goes with it.
+func (o *overlay) burst(f trackFrame, t float64) (glows []glow, wash float64) {
+	land := pulse(t, o.track.Land, 0.03, 0.45) * o.look.flash
+	rank := pulse(t, o.track.Rank, 0.03, 0.25) * o.look.rankFlash
+	// Screened together, so the two cost no more than one where they overlap.
+	a := 1 - (1-land)*(1-rank)
+	if a <= flashCutoff {
+		return nil, 0
+	}
+	x, y := f.Card.centre()
+	return []glow{
+		newGlow(x, y, Height*0.9, o.look.glow, a*0.45).behind(),
+		newGlow(x, y, Width*0.55, o.look.core, a).behind(),
+	}, a * 0.12
+}
+
+// rankAt is where the rank letter is on screen.
+func (o *overlay) rankAt(f trackFrame) (x, y float64) {
+	return squareToQuad(f.Card).apply(0.5, 0.5-rankZ/cardH)
+}
+
+// rankGlows is the light of the rank stamp at time t beside its burst: a glow on
+// the letter and, for the rarity that has one, a ring that runs out from behind
+// the card.
+func (o *overlay) rankGlows(f trackFrame, t float64) []glow {
+	var glows []glow
+	if a := 0.9 * pulse(t, o.track.Rank, 0.03, 0.18); a > flashCutoff {
+		x, y := o.rankAt(f)
+		glows = append(glows, newGlow(x, y, 150, o.look.core, a))
+	}
+	const ringTime = 0.45
+	if p := (t - o.track.Rank) / ringTime; o.look.ring && p > 0 && p < 1 {
+		left := 1 - p
+		out := 1 - left*left*left
+		x, y := f.Card.centre()
+		if a := 0.55 * math.Pow(left, 1.5); a > flashCutoff {
+			glows = append(glows, newRing(x, y, 130+(640-130)*out, 36+(14-36)*out, o.look.glow, a).behind())
+		}
+	}
+	return glows
 }
 
 // starPulse is how brightly star i flares at time t, 0 to 1.
@@ -214,25 +261,14 @@ func (o *overlay) starAt(f trackFrame, i int) (x, y float64) {
 }
 
 // starGlows is the light of the stars at time t: a warm glow on each as it is
-// stamped on, a wider one on the last, and at five stars a pulse of the
-// rarity colour behind the card with it.
+// stamped on, each a little wider and stronger than the one before, so the count
+// climbs toward the rank stamp.
 func (o *overlay) starGlows(f trackFrame, t float64) []glow {
 	var glows []glow
 	for i := range o.stars {
-		a := starPulse(i, t)
-		if a <= flashCutoff {
-			continue
-		}
-		x, y := o.starAt(f, i)
-		last := i == o.stars-1
-		radius := 90.0
-		if last {
-			radius = 160
-		}
-		glows = append(glows, newGlow(x, y, radius, starLight, a))
-		if last && o.stars == 5 {
-			cx, cy := f.Card.centre()
-			glows = append(glows, newGlow(cx, cy, Height*0.9, o.look.glow, a*0.7*o.look.flash).behind())
+		if a := starPulse(i, t) * (0.55 + 0.1*float64(i)); a > flashCutoff {
+			x, y := o.starAt(f, i)
+			glows = append(glows, newGlow(x, y, 80+10*float64(i), starLight, a))
 		}
 	}
 	return glows
@@ -261,7 +297,7 @@ func pulse(t, start, rise, decay float64) float64 {
 	}
 }
 
-// glint is a star of light that flares on the landed card.
+// glint is a star of light that flares on the finished card.
 type glint struct {
 	u, v  float64 // where on the card, in UVs with v running down
 	start float64
@@ -270,16 +306,17 @@ type glint struct {
 	angle float64
 }
 
-// placeGlints scatters the glints over the card, mostly along its frame,
-// across the seconds after the landing.
+// placeGlints scatters the glints over the card, mostly along its frame, across
+// the seconds after the rank stamp. The rest keep to the part of the card above
+// the label box.
 func placeGlints(t *track, lk look, seed uint64) []glint {
 	rng := rand.New(rand.NewPCG(seed, 0x6c616e64))
 	out := make([]glint, lk.glints)
-	const first, jitter, longest = 0.35, 0.25, 0.8
-	window := float64(DurationSeconds) - t.Land - first - jitter - longest
+	const first, jitter, longest = 0.10, 0.25, 0.7
+	window := float64(DurationSeconds) - t.Rank - first - jitter - longest
 	for i := range out {
 		g := glint{
-			start: t.Land + first + window*float64(i)/float64(len(out)) + rng.Float64()*jitter,
+			start: t.Rank + first + window*float64(i)/float64(len(out)) + rng.Float64()*jitter,
 			life:  0.45 + rng.Float64()*(longest-0.45),
 			size:  (0.05 + rng.Float64()*0.05) * Width,
 			angle: (rng.Float64() - 0.5) * 0.5,
@@ -299,7 +336,7 @@ func placeGlints(t *track, lk look, seed uint64) []glint {
 				g.u, g.v = inset, along
 			}
 		} else {
-			g.u, g.v = 0.15+rng.Float64()*0.7, 0.1+rng.Float64()*0.8
+			g.u, g.v = 0.15+rng.Float64()*0.7, 0.08+rng.Float64()*0.38
 		}
 		out[i] = g
 	}

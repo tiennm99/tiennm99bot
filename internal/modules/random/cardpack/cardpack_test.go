@@ -3,10 +3,13 @@ package cardpack
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"image"
 	"image/color"
 	"math"
+	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -37,14 +40,62 @@ func TestHomographyMapsTheSquareOntoTheQuad(t *testing.T) {
 	}
 }
 
+func TestDecodeTrackRejectsOtherClips(t *testing.T) {
+	encode := func(change func(fields map[string]any)) []byte {
+		fields := map[string]any{
+			"width": Width, "height": Height, "fps": FPS, "land": 4.3, "rank": 5.4,
+			"frames": make([]trackFrame, frameCount),
+		}
+		change(fields)
+		data, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	for name, tc := range map[string]struct {
+		change func(fields map[string]any)
+		ok     bool
+	}{
+		"complete":              {func(map[string]any) {}, true},
+		"no rank":               {func(f map[string]any) { delete(f, "rank") }, false},
+		"no land":               {func(f map[string]any) { delete(f, "land") }, false},
+		"rank at the landing":   {func(f map[string]any) { f["rank"] = 4.3 }, false},
+		"rank too near the end": {func(f map[string]any) { f["rank"] = DurationSeconds - 1 }, false},
+		"wrong size":            {func(f map[string]any) { f["width"] = Width / 2 }, false},
+		"too few frames":        {func(f map[string]any) { f["frames"] = make([]trackFrame, frameCount-1) }, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := decodeTrack(encode(tc.change)); (err == nil) != tc.ok {
+				t.Fatalf("error = %v, want ok = %v", err, tc.ok)
+			}
+		})
+	}
+}
+
 func TestTracksMatchTheClips(t *testing.T) {
+	// The show is the same at every rarity until the cat first blinks shut, and
+	// the label is fully lit from lit to the end.
+	const blink, lit = 107, 133
+	shared, err := tracks[3]()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, rarity := range []int{3, 4, 5} {
 		tr, err := tracks[rarity]()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !(0 < tr.Land && tr.Land < DurationSeconds-2) {
-			t.Fatalf("rarity %d: the card lands at %v", rarity, tr.Land)
+		if !(0 < tr.Land && tr.Land < tr.Rank && tr.Rank < DurationSeconds-1) {
+			t.Fatalf("rarity %d: the card lands at %v and its rank at %v", rarity, tr.Land, tr.Rank)
+		}
+		for index, f := range tr.Frames {
+			if index <= blink && f.Card != shared.Frames[index].Card {
+				t.Fatalf("rarity %d: the card gives the rarity away on frame index %d: %v, want %v", rarity, index, f.Card, shared.Frames[index].Card)
+			}
+			if index >= lit && f.Opacity != 1 {
+				t.Fatalf("rarity %d: the label is at opacity %v on frame index %d", rarity, f.Opacity, index)
+			}
 		}
 		// The card shows its back before it spins and its face at the end,
 		// with the label fully in.
@@ -163,6 +214,38 @@ func TestCardMaskHoldsBackLightFromBehindTheCard(t *testing.T) {
 	}
 }
 
+// The card, its stars and its rank letter are laid out in the scene; the light
+// drawn over them has to use the same numbers.
+func TestLayoutMatchesTheScene(t *testing.T) {
+	scene, err := os.ReadFile("../../../../scripts/blender/gacha-pack.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		names string // the left side of the assignment in the script
+		want  []float64
+	}{
+		{"CARD_W, CARD_H, CARD_T", []float64{cardW, cardH}},
+		{"CARD_RADIUS", []float64{cardRadius}},
+		{"RANK_Z", []float64{rankZ}},
+		{"STARS_Z", []float64{starsZ}},
+		{"STARS_START, STAR_STEP", []float64{starsStart, starStep}},
+		{"spacing", []float64{starSpacing}},
+	} {
+		found := regexp.MustCompile(`(?m)^\s*`+tc.names+` = ([-0-9., ]+)`).FindAllSubmatch(scene, -1)
+		if len(found) != 1 {
+			t.Errorf("%s is set %d times in the scene, want once", tc.names, len(found))
+			continue
+		}
+		values := strings.Split(string(found[0][1]), ",")
+		for i, want := range tc.want {
+			if got, err := strconv.ParseFloat(strings.TrimSpace(values[i]), 64); err != nil || got != want {
+				t.Errorf("%s: value %d is %q in the scene and %v here", tc.names, i, values[i], want)
+			}
+		}
+	}
+}
+
 // The stars are gold on the blue 3-star card, so the clip itself shows where
 // they are.
 func TestStarPositionsMatchTheClip(t *testing.T) {
@@ -183,7 +266,7 @@ func TestStarPositionsMatchTheClip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const index = 177 // 5.9 s: the stars are settled and no shine crosses them
+	const index = 187 // 6.23 s: the stars are settled and no shine crosses them
 	frame := image.NewRGBA(image.Rect(0, 0, Width, Height))
 	for range index + 1 {
 		if err := clip.Next(frame); err != nil {
@@ -230,7 +313,7 @@ func TestStarGlowsFollowTheStars(t *testing.T) {
 		if _, glows := at(6.5); len(glows) != 0 {
 			t.Fatalf("%d stars: light long after the last star: %+v", stars, glows)
 		}
-		lastX := 0.0
+		lastX, lastRadius, lastStrength := 0.0, 0.0, 0.0
 		for i := range stars {
 			peak := starsStart + float64(i)*starStep + starFlare + 0.05
 			f, glows := at(peak)
@@ -239,24 +322,112 @@ func TestStarGlowsFollowTheStars(t *testing.T) {
 				t.Fatalf("%d stars: star %d at (%v, %v) is out of order or off the card", stars, i, x, y)
 			}
 			lastX = x
-			last := i == stars-1
-			var on, behind int
+			on := 0
 			for _, g := range glows {
 				if g.behindCard {
-					behind++
-				} else if g.cx == x && g.cy == y {
-					on++
-					if (g.radius > 90) != last {
-						t.Errorf("%d stars: star %d glows with radius %v", stars, i, g.radius)
-					}
+					t.Errorf("%d stars: star %d sets off light behind the card", stars, i)
 				}
+				if g.cx != x || g.cy != y {
+					continue
+				}
+				on++
+				if g.radius <= lastRadius || g.rgb[0] <= lastStrength {
+					t.Errorf("%d stars: star %d glows with radius %v and strength %.2f, no more than the one before", stars, i, g.radius, g.rgb[0])
+				}
+				lastRadius, lastStrength = g.radius, g.rgb[0]
 			}
 			if on != 1 {
 				t.Errorf("%d stars: star %d has %d glows at its flash", stars, i, on)
 			}
-			if wantPulse := last && stars == 5; (behind == 1) != wantPulse || behind > 1 {
-				t.Errorf("%d stars: star %d sets off %d pulses behind the card", stars, i, behind)
+		}
+	}
+}
+
+func TestRankHitGrowsWithTheRarity(t *testing.T) {
+	for _, tc := range []struct {
+		rarity      int
+		burst, ring bool
+	}{{3, false, false}, {4, true, false}, {5, true, true}} {
+		tr, err := tracks[tc.rarity]()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Only the rank hit: the landing's light would still be fading under it.
+		lk := looks[tc.rarity]
+		lk.flash = 0
+		o := &overlay{look: lk, track: tr, stars: tc.rarity}
+		for index, f := range tr.Frames {
+			seconds := float64(index) / FPS
+			burst, wash := o.burst(f, seconds)
+			if glows := o.rankGlows(f, seconds); seconds < tr.Rank && len(burst)+len(glows) > 0 {
+				t.Fatalf("rarity %d: light of the rank hit at %.2fs, before it at %vs", tc.rarity, seconds, tr.Rank)
 			}
+			if !tc.burst && (len(burst) > 0 || wash > 0) {
+				t.Fatalf("rarity %d: the rank hit lights the room at %.2fs", tc.rarity, seconds)
+			}
+		}
+
+		peak := tr.Rank + 0.05
+		f := tr.Frames[int(math.Round(peak*FPS))]
+		if burst, wash := o.burst(f, peak); tc.burst && (len(burst) != 2 || wash <= 0) {
+			t.Errorf("rarity %d: the rank hit has %d lights behind the card and a wash of %v", tc.rarity, len(burst), wash)
+		} else {
+			for _, g := range burst {
+				if !g.behindCard {
+					t.Errorf("rarity %d: the light of the rank hit is in front of the card", tc.rarity)
+				}
+			}
+		}
+		x, y := o.rankAt(f)
+		if !inside(f.Card, x, y) || inside(f.Label, x, y) {
+			t.Errorf("rarity %d: the rank letter at (%v, %v) is off the card or in the label box", tc.rarity, x, y)
+		}
+		letter, rings := 0, 0
+		for _, g := range o.rankGlows(f, peak) {
+			switch {
+			case g.hole > 0 && g.behindCard:
+				rings++
+			case g.cx == x && g.cy == y && !g.behindCard:
+				letter++
+			default:
+				t.Errorf("rarity %d: unexpected light %+v", tc.rarity, g)
+			}
+		}
+		if letter != 1 || (rings == 1) != tc.ring || rings > 1 {
+			t.Errorf("rarity %d: %d glows on the letter and %d rings", tc.rarity, letter, rings)
+		}
+	}
+}
+
+func TestRingLightsOnlyItsBand(t *testing.T) {
+	white := color.NRGBA{0xff, 0xff, 0xff, 0xff}
+	dst := image.NewRGBA(image.Rect(0, 0, Width, Height))
+	screenLights(dst, []glow{newRing(270.5, 400.5, 100, 20, white, 0.5)}, white, 0, nil)
+	for _, tc := range []struct{ distance, want int }{
+		{0, 0}, {79, 0}, {90, 32}, {100, 128}, {110, 32}, {121, 0},
+	} {
+		if got := int(dst.RGBAAt(270+tc.distance, 400).R); got < tc.want-3 || got > tc.want+3 {
+			t.Errorf("%d px from the centre the ring adds %d, want about %d", tc.distance, got, tc.want)
+		}
+	}
+}
+
+// BenchmarkOverlay draws everything that goes over the clip, without ffmpeg.
+func BenchmarkOverlay(b *testing.B) {
+	tr, err := tracks[5]()
+	if err != nil {
+		b.Fatal(err)
+	}
+	lk := looks[5]
+	tex, err := paintLabel("Phở bò tái chín", lk)
+	if err != nil {
+		b.Fatal(err)
+	}
+	o := &overlay{look: lk, track: tr, label: tex, glints: placeGlints(tr, lk, 1), stars: 5}
+	dst := image.NewRGBA(image.Rect(0, 0, Width, Height))
+	for b.Loop() {
+		for index := range frameCount {
+			o.compose(dst, index)
 		}
 	}
 }
@@ -267,7 +438,7 @@ func BenchmarkLandingFlash(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	f := tr.Frames[127]
+	f := tr.Frames[int(tr.Land*FPS)+1]
 	x, y := f.Card.centre()
 	white := color.NRGBA{0xff, 0xff, 0xff, 0xff}
 	glows := []glow{newGlow(x, y, Height*0.9, white, 0.4).behind(), newGlow(x, y, Width*0.55, white, 0.4).behind()}
@@ -296,18 +467,27 @@ func rows(img *image.Alpha) int {
 	return n
 }
 
-func TestGlintsLandOnTheCardAfterTheLanding(t *testing.T) {
-	tr, err := tracks[5]()
-	if err != nil {
-		t.Fatal(err)
-	}
-	glints := placeGlints(tr, looks[5], 1)
-	if len(glints) != looks[5].glints {
-		t.Fatalf("got %d glints, want %d", len(glints), looks[5].glints)
-	}
-	for _, g := range glints {
-		if g.start < tr.Land || g.start+g.life > DurationSeconds || g.u < 0 || g.u > 1 || g.v < 0 || g.v > 1 {
-			t.Fatalf("glint %+v outside the card or the clip", g)
+func TestGlintsLandOnTheCardAfterTheRankStamp(t *testing.T) {
+	for _, rarity := range []int{3, 4, 5} {
+		tr, err := tracks[rarity]()
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The label box in glint UVs, which run down the card.
+		left, top, right, bottom := tr.LabelUV[0], 1-tr.LabelUV[1], tr.LabelUV[2], 1-tr.LabelUV[3]
+		for seed := range uint64(50) {
+			glints := placeGlints(tr, looks[rarity], seed)
+			if len(glints) != looks[rarity].glints {
+				t.Fatalf("rarity %d: got %d glints, want %d", rarity, len(glints), looks[rarity].glints)
+			}
+			for _, g := range glints {
+				if g.start <= tr.Rank || g.start+g.life > DurationSeconds || g.u < 0 || g.u > 1 || g.v < 0 || g.v > 1 {
+					t.Fatalf("rarity %d: glint %+v outside the card, or before the stamp or after the clip", rarity, g)
+				}
+				if g.u > left && g.u < right && g.v > top && g.v < bottom {
+					t.Fatalf("rarity %d: glint %+v on the label", rarity, g)
+				}
+			}
 		}
 	}
 }

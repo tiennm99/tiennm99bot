@@ -13,9 +13,12 @@ import (
 const flashCutoff = 0.02
 
 // glow is a soft disc of light whose brightness falls off as (1 - d)^2 to
-// nothing at its radius.
+// nothing at its radius, or a ring of light, brightest along its middle, that
+// falls off the same way to its two edges.
 type glow struct {
 	cx, cy, radius float64
+	// hole is a ring's inner edge as a share of radius, 0 for a disc.
+	hole float64
 	// rgb is the light's colour times its strength, each 0 to 1.
 	rgb [3]float64
 	// behindCard marks light that the mask holds back over the card.
@@ -25,6 +28,14 @@ type glow struct {
 func newGlow(cx, cy, radius float64, c color.NRGBA, strength float64) glow {
 	s := math.Min(1, strength) / 255
 	return glow{cx: cx, cy: cy, radius: radius, rgb: [3]float64{float64(c.R) * s, float64(c.G) * s, float64(c.B) * s}}
+}
+
+// newRing returns a ring of light that is brightest at distance middle from its
+// centre and reaches halfWidth to either side.
+func newRing(cx, cy, middle, halfWidth float64, c color.NRGBA, strength float64) glow {
+	g := newGlow(cx, cy, middle+halfWidth, c, strength)
+	g.hole = max(0, middle-halfWidth) / g.radius
+	return g
 }
 
 // behind returns g as light from behind the card.
@@ -79,8 +90,8 @@ func (m *cardMask) at(x, y float64) float64 {
 	return 1 - cover*(1-m.through)
 }
 
-// falloff holds (1 - d)^2 indexed by d^2, so the per-pixel work needs no
-// square root.
+// falloff holds (1 - d)^2 indexed by d^2, so a disc needs no square root per
+// pixel; only the pixels in a ring's band take one.
 var falloff = func() [4097]float64 {
 	var table [4097]float64
 	for i := range table {
@@ -126,8 +137,13 @@ func screenLights(dst *image.RGBA, glows []glow, wash color.NRGBA, washStrength 
 					g := &glows[i]
 					dx, dy := (px-g.cx)/g.radius, (py-g.cy)/g.radius
 					d2 := dx*dx + dy*dy
-					if d2 >= 1 {
+					if d2 >= 1 || d2 < g.hole*g.hole {
 						continue
+					}
+					if g.hole > 0 {
+						// From the middle of the ring, 0, to its edges, 1.
+						d := (2*math.Sqrt(d2) - 1 - g.hole) / (1 - g.hole)
+						d2 = min(1, d*d)
 					}
 					f := falloff[int(d2*4096)]
 					if g.behindCard {

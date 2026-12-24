@@ -7,12 +7,32 @@ image's ffmpeg. No other service is involved.
 | --- | --- | --- |
 | `/wheelofnames` | `internal/modules/random/wheel` | Blender layers (stage, rim, hub, pointer, peg, light and clear-coat maps) plus segments, labels, bulbs, and confetti drawn in Go. The spin is a physics simulation: a hand push, friction and drag, pegs striking a sprung flapper, sometimes a rock back off the last peg |
 | `/genshin` | `internal/modules/random/genshin` | One Blender clip per rarity (meteor over a night sea, then the 3D rank emblem) with the flash, shake, label, and stars drawn over it in Go |
-| `/gacha` | `internal/modules/random/cardpack` | One Blender clip per rarity (a foil pack with a moon-and-cat emblem turns once, has a strip torn off its right side so the light inside gets out, and is pulled off the card, which spins and lands face up with its rank letter and stars on a guilloché face) plus a per-frame track of the card's corners. Go warps the label onto the moving card with it, lit by the face's shine sweep, and adds the landing flash, a glow on each star as it lands, and the glints |
+| `/gacha` | `internal/modules/random/cardpack` | One Blender clip per rarity (a foil pack stamped with a cat's face, whose eyes light up, is torn open and pulled off a card with the same cat on its back; the card spins, stares, blinks twice and snaps round to its face, where the stars count up and the rank letter is stamped on last) plus a track of the card's corners on every frame and of when it lands and is stamped. Go warps the label onto the moving card with it, lit by the face's shine sweep, and adds the landing flash, a glow on each star, the light of the rank stamp, and the glints |
 | `/csgo` | `internal/modules/random/caseopen` | Drawn entirely in Go: a reel of item cards with motion blur, then the winning card moves to the centre with effects that grow with its rarity |
 
 Shared drawing (the embedded label fonts, text layout and glow, stars, the
 ffmpeg encoder) lives in `internal/modules/random/frames`. Every clip is a
 silent H.264 MP4, which Telegram plays as an animation.
+
+## The `/gacha` show
+
+The cat decides the rarity, and nothing shows it before the cat's first blink:
+until then the clip is the same at every rarity, in the blue light of 3 stars.
+Each of the two blinks may then change the colour of the cat's eyes and of the
+whole room.
+
+| | 3 stars | 4 stars | 5 stars |
+| --- | --- | --- | --- |
+| First blink, 3.57 s | stays blue | blue to violet | blue to violet |
+| Second blink, 3.83 s | stays blue | stays violet | violet to gold |
+| Landing, 4.3 s | the label fades in and the stars count up from 4.6 s | same | same |
+| Rank stamp | 5.1 s: a glow on the letter | 5.2 s: also light behind the card | 5.4 s: brighter light, a ring that runs out from behind the card, and more confetti |
+| To the end | a still card | the card's rim stays faintly lit and the light behind it swells and sinks | the same, brighter, with faster beams |
+
+The label is fully lit from 4.43 s to the end. The landing and rank times come
+from the track; a track without them is refused, so install each clip together
+with its track. The star times are constants in both `gacha-pack.py` and
+`cardpack.go`.
 
 ## Label text
 
@@ -73,7 +93,7 @@ is reused:
 
 ```sh
 blender -b --factory-startup -P scripts/blender/gacha-pack.py -- --rarity 5 \
-  --out .tmp/gacha/look --foil .tmp/gacha/foil --frames 50,62,72,122 --percent 50
+  --out .tmp/gacha/look --foil .tmp/gacha/foil --frames 20,48,104,120,131,166 --percent 50
 ```
 
 ## Review a change

@@ -1,18 +1,24 @@
 """Builds and renders the pre-rendered clips of the /gacha card-pack wish.
 
-One clip per rarity. A printed foil pack floats in a dark, hazy room and turns
-once. It trembles, then a strip is pulled off its right side from top to
-bottom in two tugs. The foil is simulated (foil_sim.py), so it creases, curls
-and gapes as it tears. The card inside shines, and the scene is path traced,
-so the light gets out only where the foil has torn. The pack is dragged off
-the card to the left; the card leaps toward the camera, spinning past a light
-behind it, and stops face up in its beams. Its holographic face carries the
-rank letter and the stars; the bot's cardpack package draws the label onto the
-card and adds the landing flash on top.
+One clip per rarity. A printed foil pack, stamped with a cat's face, floats in
+a dark, hazy room and turns once. The cat's eyes light up; the pack trembles,
+and a strip is pulled off its right side from top to bottom in two tugs. The
+foil is simulated (foil_sim.py), so it creases, curls and gapes as it tears.
+The card inside shines, and the scene is path traced, so the light gets out
+only where the foil has torn. The pack is dragged off the card to the left.
+
+The card turns once, showing the cat on both sides, then stops with its back
+to the camera and stares. It blinks twice, and each blink may change the
+colour of its eyes and of the whole room: that is where the rarity comes out,
+and nothing shows it sooner. The light sinks for a moment, the card snaps
+round to its holographic face, the stars come up one by one, and the rank
+letter is stamped on last. The bot's cardpack package draws the label onto the
+card and adds the flashes of the landing and of the stamp on top.
 
 Besides the frames, the script writes track.json: for every frame, where the
 card's label area lands on screen, how squarely the face points at the camera,
-how far the shine sweep has crossed the card, and how visible the label is.
+how far the shine sweep has crossed the card, and how visible the label is;
+and when the card lands and the rank letter hits it.
 Go warps the label with it, so the label sticks to the card as it moves.
 
 Run it through `scripts/gen-assets.sh gacha`, which renders each rarity and
@@ -46,12 +52,15 @@ FPS = 30
 WIDTH, HEIGHT = 540, 960
 TOTAL_SECONDS = 7.0
 
-# Seconds from the start of the clip. The bot's flash and star glows use
-# LAND, STARS_START and STAR_STEP too (cardpack.go); change them together.
-# The closed pack turns once, trembles, and is torn down its right side in
-# two tugs; the strip snaps off at TEAR. The card stays upright while the
-# pack slides off it to the left, turning as it goes and dropping away down
-# left; then the card spins 3.5 turns to land face on.
+# Seconds from the start of the clip. The bot's star glows use STARS_START and
+# STAR_STEP too (cardpack.go); change them together. It reads LAND and RANK_AT
+# from the track.
+# The closed pack turns once, its eyes light up, and it is torn down its right
+# side in two tugs; the strip snaps off at TEAR. The card stays upright while
+# the pack slides off it to the left, turning as it goes and dropping away down
+# left. Then the card makes one full turn, stares and blinks twice (BLINKS is
+# when the eyes are fully shut), recoils through BREATH, and snaps half a turn
+# to LAND face on.
 PACK_TURN = (0.2, 0.35, 1.2, 1.42)  # wind back, turn, settle, settled
 TREMBLE_START = 1.35
 TUGS = ((1.55, 1.74, 0.3), (1.80, 2.10, 1.0))  # start, end, fraction torn by the end
@@ -64,14 +73,21 @@ ROLL_FROM, ROLL_TO = 1.2, 4.5
 SLIDE_START, SLIDE_TIME = 2.30, 0.70
 CARD_CLEAR = 2.73
 PACK_GONE = 3.6  # the empty pack and the strip are out of shot
-SPIN_START, LAND = 2.78, 4.0
-LABEL_IN = (3.72, 4.10)
-STARS_START, STAR_STEP = 4.30, 0.14
-SWEEPS = ((4.85, 5.55), (6.15, 6.8))
+SPIN_START, LAND = 2.78, 4.30
+SPIN = (2.88, 3.40)
+BLINKS = (107 / 30, 115 / 30)
+BLINK_BLEND = 0.10  # the new colour comes in over this long after a blink
+BREATH = (121 / 30, 4.10)
+SNAP_START = 4.10
+LABEL_IN = (4.30, 133 / 30)
+STARS_START, STAR_STEP = 4.60, 0.12
+RANK_AT = {3: 5.10, 4: 5.20, 5: 5.40}
+SWEEPS = ((5.55, 6.15), (6.35, 6.95))
 
 # Card size in Blender units; its face looks toward -Y when unrotated.
-# Thin as a playing card. cardpack.go repeats CARD_W, CARD_H, CARD_RADIUS and
-# STARS_Z to keep its light behind the card and on the stars.
+# Thin as a playing card. cardpack.go repeats CARD_W, CARD_H, CARD_RADIUS,
+# RANK_Z and STARS_Z to keep its light behind the card, on the letter and on
+# the stars.
 CARD_W, CARD_H, CARD_T = 2.4, 3.36, 0.01
 CARD_RADIUS = 0.15
 # The label area on the face, in card units from its centre. Go fits the
@@ -79,6 +95,9 @@ CARD_RADIUS = 0.15
 LABEL_BOX = (-1.0, -0.62, 1.0, -0.06)  # left, bottom, right, top
 RANK_Z = 0.62
 STARS_Z = -0.98
+# The cat on the card's back: how much the drawing is scaled, and the height of
+# its origin.
+BACK_CAT_SCALE, BACK_CAT_Z = 0.66, -0.07
 
 # Pack size, sealed flat; foil_sim fills it and tears it.
 PACK_W, PACK_H = 3.0, 4.5
@@ -94,26 +113,48 @@ CAMERA_START = Vector((0, -10.4, 0.15))
 CAMERA_HOLD = Vector((0, -9.4, 0.05))
 CARD_REST = Vector((0, -0.6, 0.12))
 
+# eye is deeper than glow: the cat's eyes shine so brightly that the film would
+# bleach a paler colour.
 PALETTES = {
     3: {"glow": (0.25, 0.55, 1.0), "shaft": (0.2, 0.5, 1.0), "core": (0.85, 0.93, 1.0), "deep": (0.008, 0.02, 0.07), "tint": (0.03, 0.12, 0.42),
-        "metal": (0.72, 0.8, 0.95), "rank": "B"},
+        "metal": (0.72, 0.8, 0.95), "eye": (0.10, 0.38, 1.0), "rank": "B"},
     4: {"glow": (0.62, 0.3, 1.0), "shaft": (0.6, 0.25, 1.0), "core": (0.95, 0.86, 1.0), "deep": (0.03, 0.008, 0.07), "tint": (0.2, 0.05, 0.45),
-        "metal": (0.85, 0.7, 1.0), "rank": "A"},
+        "metal": (0.85, 0.7, 1.0), "eye": (0.40, 0.12, 1.0), "rank": "A"},
     5: {"glow": (1.0, 0.6, 0.14), "shaft": (1.0, 0.46, 0.12), "core": (1.0, 0.95, 0.8), "deep": (0.05, 0.025, 0.006), "tint": (0.42, 0.18, 0.02),
-        "metal": (1.0, 0.76, 0.33), "rank": "S"},
+        "metal": (1.0, 0.76, 0.33), "eye": (1.0, 0.56, 0.03), "rank": "S"},
 }
 
-# How loud each rarity is; every beat exists at every rarity. core is the light
-# the card gives off in the pack, back the light behind it once it lands.
+# How loud each rarity is; every beat exists at every rarity.
+#   burst, encore  pieces of confetti at the landing and at the rank hit
+#   embers         sparks that rise after the landing
+#   back           the light behind the card once it lands
+#   holo           how strongly the face shimmers
+#   power          the light of the show after the first and the second blink
+#   eyes           the glow of the cat's eyes after each blink
+#   past, shake    how far the card overshoots as it lands, and the camera shake
+#   knock          what the rank hit does to the card: pushed back, tipped back
+#                  (degrees), and the camera shake
+#   stamp          what the rank hit adds to the light behind and to the rims
+#   rest           after the rank hit: how brightly the card's rim (0 to 1) and
+#                  the letter go on shining
+#   breathe, turn  after the rank hit: how much the light swells, and how fast
+#                  the beams turn (radians a second)
 TIERS = {
-    3: {"scraps": 26, "burst": 60, "embers": 14, "core": 110, "back": 0.5, "streaks": False, "holo": 0.55},
-    4: {"scraps": 34, "burst": 110, "embers": 24, "core": 160, "back": 0.75, "streaks": True, "holo": 0.8},
-    5: {"scraps": 44, "burst": 190, "embers": 40, "core": 220, "back": 1.0, "streaks": True, "holo": 1.0},
+    3: {"burst": 45, "encore": 0, "embers": 14, "back": 0.55, "holo": 0.55, "power": (1.0, 1.1), "eyes": (2.8, 3),
+        "past": 0.28, "shake": 0.05, "knock": (0.06, 2, 0), "stamp": (0, 0), "rest": (0, 0.6), "breathe": 0.0, "turn": 0.09},
+    4: {"burst": 110, "encore": 0, "embers": 24, "back": 1.00, "holo": 0.8, "power": (1.5, 1.7), "eyes": (3.6, 4),
+        "past": 0.34, "shake": 0.07, "knock": (0.12, 4, 0.03), "stamp": (1200, 200), "rest": (0.025, 0.9), "breathe": 0.06, "turn": 0.14},
+    5: {"burst": 160, "encore": 60, "embers": 40, "back": 1.50, "holo": 1.0, "power": (1.5, 2.6), "eyes": (3.6, 7),
+        "past": 0.42, "shake": 0.10, "knock": (0.24, 7, 0.06), "stamp": (3500, 500), "rest": (0.06, 1.2), "breathe": 0.12, "turn": 0.24},
 }
+# Seen before the blinks, so the same at every rarity: the crumbs of foil that
+# fly as it tears, and the light the card gives off in the pack.
+SCRAPS = 34
+CORE_POWER = 160
 
-# Lights and reflections that take the rarity colour stay this pale blue while
-# the pack is closed, so nothing gives the rarity away before the tear.
+# The light of the show is this pale blue while the pack is closed.
 NEUTRAL = (0.8, 0.85, 1.0)
+GOLD = (1.0, 0.68, 0.24)
 
 PREFIX = "Gacha"
 SERIF = "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf"
@@ -167,11 +208,53 @@ def lerp(a, b, t):
     return a + (b - a) * t
 
 
-def hidden_glow(palette, s):
-    """The rarity glow colour, kept neutral until the first tug and blended in
-    as the pack tears."""
-    t = smooth(progress(s, TUGS[0][0], TEAR))
-    return tuple(lerp(a, b, t) for a, b in zip(NEUTRAL, palette["glow"]))
+def lerp3(a, b, t):
+    return tuple(lerp(x, y, t) for x, y in zip(a, b))
+
+
+def show_color(rarity, s, key="glow"):
+    """The colour of the show's light. The same at every rarity until the first
+    blink, and at 4 and 5 stars until the second."""
+    color = lerp3(NEUTRAL, PALETTES[3][key], smooth(progress(s, TUGS[0][0], TEAR)))
+    if rarity >= 4:
+        color = lerp3(color, PALETTES[4][key], smooth(progress(s, BLINKS[0], BLINKS[0] + BLINK_BLEND)))
+    if rarity == 5:
+        color = lerp3(color, PALETTES[5][key], smooth(progress(s, BLINKS[1], BLINKS[1] + BLINK_BLEND)))
+    return color
+
+
+def hot_color(rarity, s):
+    """The show's colour, paler, for the card's shining rim."""
+    return lerp3(show_color(rarity, s), show_color(rarity, s, "core"), 0.25)
+
+
+def show_power(rarity, s):
+    """How strong the show's light is, against its strength before the first
+    blink. It steps up after each blink, and a blink that changes the colour
+    kicks it higher for a moment."""
+    level, kick = 1.0, 1.0
+    for i, (blink, power) in enumerate(zip(BLINKS, TIERS[rarity]["power"])):
+        blend = smooth(progress(s, blink, blink + BLINK_BLEND))
+        level = lerp(level, power, blend)
+        if rarity > 3 + i:
+            kick *= 1 + 0.8 * blend * math.exp(-max(0.0, s - blink - BLINK_BLEND) / 0.10)
+    return level * kick
+
+
+def breath(s, low):
+    """The show's light sinking to low just before the card snaps round."""
+    return lerp(1.0, low, ease_out_cubic(progress(s, *BREATH)))
+
+
+def since_rank(rarity, s, decay):
+    """1 as the rank letter hits, fading over decay seconds; 0 before it."""
+    t = s - RANK_AT[rarity]
+    return math.exp(-t / decay) if t >= -1e-6 else 0.0
+
+
+def swell(rarity, s):
+    """The slow breathing of the light after the rank hit."""
+    return 1 + TIERS[rarity]["breathe"] * math.sin(2 * math.pi * max(0.0, s - RANK_AT[rarity] - 0.3) / 1.2)
 
 
 # --- scene plumbing -------------------------------------------------------
@@ -363,6 +446,13 @@ def key_value(socket, frame, value):
     socket.keyframe_insert("default_value", frame=frame)
 
 
+def key_hidden(obj, *keys):
+    """Keys whether obj renders, from (frame, hidden) pairs."""
+    for frame, hidden in keys:
+        obj.hide_render = hidden
+        obj.keyframe_insert("hide_render", frame=frame)
+
+
 def no_shadow(obj):
     obj.visible_shadow = False
     return obj
@@ -482,68 +572,74 @@ def flat_shape(name, loops, depth, material):
     return obj
 
 
-def offset_path(path, width):
-    """Left and right edges of a stroke of the given half width along path."""
+def bezier(a, b, c, steps=16):
+    """A quadratic curve from a to c, bending toward b."""
+    return [tuple((1 - t) ** 2 * p + 2 * t * (1 - t) * q + t * t * r for p, q, r in zip(a, b, c))
+            for t in (k / steps for k in range(steps + 1))]
+
+
+def stroke(path, start, end):
+    """The outline of a stroke along path, its half width going from start to end."""
     left, right = [], []
     for i, (x, z) in enumerate(path):
         ax, az = path[max(0, i - 1)]
         bx, bz = path[min(len(path) - 1, i + 1)]
-        dx, dz = bx - ax, bz - az
-        length = math.hypot(dx, dz) or 1.0
-        nx, nz = -dz / length, dx / length
-        w = width * (1 - 0.55 * i / (len(path) - 1))  # tapering to the tip
+        length = math.hypot(bx - ax, bz - az)
+        nx, nz = -(bz - az) / length, (bx - ax) / length
+        w = start + (end - start) * i / (len(path) - 1)
         left.append((x + nx * w, z + nz * w))
         right.append((x - nx * w, z - nz * w))
-    return left, right
+    return left + right[::-1]
 
 
-def cat_outline():
-    """A cat seen from behind, sitting: a pear-shaped body, a round head with
-    two ears, and a small tail hanging down and curling. Feet at the origin,
-    about 0.7 tall, the tail reaching below."""
-    side = [(0.10, 0.0), (0.165, 0.025), (0.19, 0.09), (0.185, 0.18), (0.155, 0.27), (0.11, 0.35),
-            (0.085, 0.41), (0.11, 0.455), (0.125, 0.51), (0.12, 0.565), (0.125, 0.665), (0.06, 0.61)]
-    right = side
-    left = [(-x, z) for x, z in reversed(side)]
-    tail = [(0.07, 0.01), (0.085, -0.07), (0.085, -0.15), (0.065, -0.22), (0.02, -0.26), (-0.03, -0.255), (-0.055, -0.22)]
-    outer, inner = offset_path(tail, 0.022)
-    # Up the right side, over the head, down the left, then out along the
-    # tail's left edge and back along its right edge.
-    return right + left + [(-0.10, 0.0), (0.03, 0.0)] + inner + list(reversed(outer))
+def almond(cx, cz, half_width, height, tilt, steps=24):
+    """An eye: a taller upper lid, a flatter lower one, the outer corner raised by tilt."""
+    upper = [(-half_width + 2 * half_width * k / steps, height * (1 - (2 * k / steps - 1) ** 2)) for k in range(steps + 1)]
+    points = upper + [(x, -0.8 * z) for x, z in reversed(upper[1:-1])]
+    cos, sin = math.cos(tilt), math.sin(tilt)
+    return [(cx + x * cos - z * sin, cz + x * sin + z * cos) for x, z in points]
 
 
-def moon_cat_emblem(size):
-    """The pack's emblem: a plain crescent moon opening to the right with a
-    cat sitting on its lower horn, inside a diamond frame. Returns
-    (name, loops) pieces, size being the moon radius."""
-    # Crescent: the outer circle minus an offset inner circle.
-    cx, cz, r = 0.2, 0.08, 0.92
+EYE_Z = -0.02  # height of the cat's eyes in the drawing
 
-    def outside_inner(a):
-        x, z = math.cos(a), math.sin(a)
-        return (x - cx) ** 2 + (z - cz) ** 2 > r * r
 
-    steps = 720
-    angles = [2 * math.pi * k / steps for k in range(steps)]
-    start = next(k for k in range(steps) if outside_inner(angles[k]) and not outside_inner(angles[k - 1]))
-    outer = []
-    k = start
-    while outside_inner(angles[k % steps]):
-        outer.append((math.cos(angles[k % steps]), math.sin(angles[k % steps])))
-        k += 1
-    a0 = math.atan2(outer[-1][1] - cz, outer[-1][0] - cx)
-    a1 = math.atan2(outer[0][1] - cz, outer[0][0] - cx)
-    if a1 > a0:
-        a1 -= 2 * math.pi
-    inner = [(cx + r * math.cos(lerp(a0, a1, t / 60)), cz + r * math.sin(lerp(a0, a1, t / 60))) for t in range(1, 60)]
-    moon = [(x * size, z * size) for x, z in outer + inner]
-    # The cat sits on the lower horn, on the inner curve.
-    seat_x = 0.5
-    seat_z = cz - math.sqrt(r * r - (seat_x - cx) ** 2)
-    cat = [((seat_x + x * 1.05) * size, (seat_z - 0.01 + z * 1.05) * size) for x, z in cat_outline()]
-    d_out, d_in = size * 1.55, size * 1.47
-    diamond = [[(0, d), (d, 0), (0, -d), (-d, 0)] for d in (d_out, d_in)]
-    return [("Moon", [moon]), ("Cat", [cat]), ("Diamond", diamond)]
+def cat_face_emblem(size):
+    """The emblem: a cat's face from the front. Returns (name, ink, loop) pieces from the
+    bottom layer to the top. ink is "gold", "none" (foil shows through) or "eye"."""
+    def mirror(points):
+        return [(-x, z) for x, z in points]
+
+    half = []
+    for a, b, c in (((0, 0.50), (0.20, 0.50), (0.34, 0.44)),        # crown
+                    ((0.34, 0.44), (0.54, 0.74), (0.80, 0.98)),     # inner edge of the ear
+                    ((0.80, 0.98), (0.87, 0.56), (0.89, 0.20)),     # outer edge of the ear
+                    ((0.89, 0.20), (0.93, -0.20), (0.74, -0.48)),   # cheek
+                    ((0.74, -0.48), (0.46, -0.78), (0, -0.78))):    # chin
+        half += bezier(a, b, c)[1 if half else 0:]
+    pieces = [("Head", "gold", half + mirror(half[-2:0:-1]))]
+
+    def both(name, ink, loop):
+        pieces.append((f"{name}R", ink, loop))
+        pieces.append((f"{name}L", ink, mirror(loop)))
+
+    whiskers = [bezier((0.60, -0.24), (0.95, -0.16), (1.32, -0.13)),
+                bezier((0.58, -0.36), (0.95, -0.38), (1.30, -0.46))]
+    # A gap in the cheek either side of each whisker, so it shows on the gold too.
+    for i, path in enumerate(whiskers):
+        both(f"WhiskerGap{i}", "none", stroke(path, 0.05, 0.05))
+    for i, path in enumerate(whiskers):
+        both(f"Whisker{i}", "gold", stroke(path, 0.024, 0.012))
+    both("Ear", "none", [(0.50, 0.50), (0.72, 0.76), (0.755, 0.40)])
+    both("Mouth", "none", stroke(bezier((0, -0.37), (0.03, -0.56), (0.25, -0.50)), 0.026, 0.018))
+    pieces.append(("Nose", "none", [(-0.115, -0.275), (-0.05, -0.255), (0.05, -0.255), (0.115, -0.275),
+                                    (0.02, -0.385), (-0.02, -0.385)]))
+    # A dark rim, so a gold-lit eye still stands out from the gold face.
+    both("EyeRim", "none", almond(0.42, EYE_Z, 0.29, 0.21, math.radians(14)))
+    both("Eye", "eye", almond(0.42, EYE_Z, 0.25, 0.17, math.radians(14)))
+    slit = [(0.42 + side * 0.045 * math.sin(math.pi * k / 16), -0.17 + 0.31 * k / 16)
+            for side, steps in ((1, range(17)), (-1, range(15, 0, -1))) for k in steps]
+    both("Pupil", "gold", slit)
+    return [(name, ink, [(x * size, z * size) for x, z in loop]) for name, ink, loop in pieces]
 
 
 def text_object(name, body, size, depth, material):
@@ -636,7 +732,7 @@ def rounded_rect(width, height, radius, segments=8):
     return points
 
 
-def card_mesh():
+def card_mesh(name):
     """Rounded slab: material 0 the face (-Y), 1 the back (+Y), 2 the edge.
     Cut into columns, so it can flex about its upright axis."""
     outline = rounded_rect(CARD_W, CARD_H, CARD_RADIUS)
@@ -661,7 +757,7 @@ def card_mesh():
     last = n - 1
     faces += [(low, high, back_high, back_low), (low + last, back_low + last, back_high + last, high + last)]
     slots += [2, 2]
-    obj = make_mesh("Card", verts, faces)
+    obj = make_mesh(name, verts, faces)
     mesh = obj.data
     uv = mesh.uv_layers.new(name="UVMap")
     for polygon, slot in zip(mesh.polygons, slots):
@@ -835,28 +931,60 @@ def face_material(rarity, palette, tier):
     return material
 
 
-def back_material(palette, emblem):
-    """Midnight back with fine gold diamond lines and a metal frame. The same
-    at every rarity, so the back gives nothing away."""
+def eye_nodes(nodes, links, bsdf, eyes):
+    """Lights the eyes of a stamped cat, eyes being where they are. The nodes
+    Eyes and EyeColor hold how bright they are and their colour."""
+    strength = nodes.new("ShaderNodeValue")
+    strength.name = "Eyes"
+    color = nodes.new("ShaderNodeRGB")
+    color.name = "EyeColor"
+    links.new(color.outputs[0], bsdf.inputs["Emission Color"])
+    links.new(math_node(nodes, links, "MULTIPLY", eyes, strength.outputs[0]), bsdf.inputs["Emission Strength"])
+
+
+def animate_eyes(material, rarity, strength_at):
+    nodes = material.node_tree.nodes
+    for frame in ALL_FRAMES:
+        s = seconds_at(frame)
+        key_value(nodes["Eyes"].outputs[0], frame, strength_at(s))
+        key_value(nodes["EyeColor"].outputs[0], frame, (*show_color(rarity, s, "eye"), 1))
+
+
+def back_material(emblem):
+    """Midnight back: the cat's face in a fine sunburst of gold rays and a
+    metal frame. The eyes light up, and shut under a gold lid. The same at every
+    rarity, so the back gives nothing away."""
     material, nodes, links = node_material("Back")
     output = nodes.new("ShaderNodeOutputMaterial")
     bsdf = nodes.new("ShaderNodeBsdfPrincipled")
+
+    def m(operation, a=None, b=None):
+        return math_node(nodes, links, operation, a, b)
+
     coords = nodes.new("ShaderNodeTexCoord")
     uv_sep = nodes.new("ShaderNodeSeparateXYZ")
     links.new(coords.outputs["UV"], uv_sep.inputs[0])
-    u, v = uv_sep.outputs["X"], uv_sep.outputs["Y"]
-    du = math_node(nodes, links, "ABSOLUTE", math_node(nodes, links, "MULTIPLY", math_node(nodes, links, "SUBTRACT", u, 0.5), CARD_W))
-    dv = math_node(nodes, links, "ABSOLUTE", math_node(nodes, links, "MULTIPLY", math_node(nodes, links, "SUBTRACT", v, 0.5), CARD_H))
-    diamond = math_node(nodes, links, "ADD", du, math_node(nodes, links, "MULTIPLY", dv, 0.72))
-    rings = math_node(nodes, links, "FRACT", math_node(nodes, links, "MULTIPLY", diamond, 7.0))
-    lines = map_range(nodes, links, math_node(nodes, links, "ABSOLUTE", math_node(nodes, links, "SUBTRACT", rings, 0.5)), 0.43, 0.5)
-    # The lines fade toward the centre emblem.
-    lines = math_node(nodes, links, "MULTIPLY", lines, map_range(nodes, links, diamond, 0.8, 1.1))
+    x = m("MULTIPLY", m("SUBTRACT", uv_sep.outputs["X"], 0.5), CARD_W)
+    z = m("MULTIPLY", m("SUBTRACT", uv_sep.outputs["Y"], 0.5), CARD_H)
+    ray = m("FRACT", m("MULTIPLY", m("ARCTAN2", z, x), 48 / (2 * math.pi)))
+    lines = map_range(nodes, links, m("ABSOLUTE", m("SUBTRACT", ray, 0.5)), 0.43, 0.5)
+    # The rays leave room for the cat.
+    radius = m("SQRT", m("ADD", m("MULTIPLY", x, x), m("MULTIPLY", z, z)))
+    lines = m("MULTIPLY", lines, map_range(nodes, links, radius, 0.95, 1.25))
     frame = card_frame_mask(nodes, links, uv_sep, ((0.1, 0.022), (0.17, 0.006)))
-    metal = math_node(nodes, links, "MAXIMUM", math_node(nodes, links, "MULTIPLY", lines, 0.8), frame)
-    metal = math_node(nodes, links, "MAXIMUM", metal, print_mask(nodes, links, coords.outputs["UV"], emblem))
-    gold = (1.0, 0.74, 0.32)
-    links.new(mix_rgb(nodes, links, metal, (0.006, 0.01, 0.03), gold), bsdf.inputs["Base Color"])
+    metal = m("MAXIMUM", m("MULTIPLY", lines, 0.8), frame)
+
+    stamp, eyes = print_mask(nodes, links, coords.outputs["UV"], emblem)
+    # Lid is how far the lids stand open either side of the middle of the eye.
+    lid = nodes.new("ShaderNodeValue")
+    lid.name = "Lid"
+    off = m("ABSOLUTE", m("SUBTRACT", m("DIVIDE", m("SUBTRACT", z, BACK_CAT_Z), BACK_CAT_SCALE), EYE_Z))
+    shut = map_range(nodes, links, m("SUBTRACT", off, lid.outputs[0]), -0.015, 0.015)
+    stamp = m("MAXIMUM", stamp, m("MULTIPLY", eyes, shut))
+    eye_nodes(nodes, links, bsdf, m("MULTIPLY", eyes, m("SUBTRACT", 1.0, shut)))
+
+    metal = m("MAXIMUM", metal, stamp)
+    links.new(mix_rgb(nodes, links, metal, (0.006, 0.01, 0.03), GOLD), bsdf.inputs["Base Color"])
     links.new(map_range(nodes, links, metal, 0, 1, 0.3, 1.0, False), bsdf.inputs["Metallic"])
     bsdf.inputs["Roughness"].default_value = 0.25
     # A satin coat: a mirror coat flashes the softboxes white as the card turns.
@@ -866,11 +994,50 @@ def back_material(palette, emblem):
     return material
 
 
+# How far the lids stand open, frame by frame around the shut one.
+LID_OPEN = 0.20
+LID = {-2: 0.10, -1: 0.02, 0: 0.02, 1: 0.08, 2: 0.18}
+
+
+def blink_frame(s):
+    """Frames from the nearest blink's shut frame."""
+    return min((round((s - blink) * FPS) for blink in BLINKS), key=abs)
+
+
+def lid_at(s):
+    return LID.get(blink_frame(s), LID_OPEN)
+
+
+def card_eyes(rarity, s):
+    """How bright the eyes on the card's back are: out while they are shut, and
+    open again in the new colour."""
+    if blink_frame(s) in (-1, 0):
+        return 0.0
+    level = 2 + 0.5 * smooth(progress(s, SLIDE_START, SPIN[0])) + 0.5 * smooth(progress(s, SPIN[1] - 0.1, SPIN[1] + 0.1))
+    for blink, after in zip(BLINKS, TIERS[rarity]["eyes"]):
+        if s > blink:
+            level = after
+    return level
+
+
+def flip_frame():
+    """The first frame of the snap on which the card shows its face."""
+    return next(f for f in ALL_FRAMES if seconds_at(f) >= SNAP_START and card_spin(seconds_at(f)) >= 3.5 * math.pi)
+
+
 def build_card(scene, rarity, palette, tier, emblem):
-    card = link(scene, card_mesh())
+    """The card and all that is on it. Until it snaps round to its face the
+    whole card is a blank with the back on both sides, and nothing of the real
+    face is rendered."""
+    card = link(scene, card_mesh("Card"))
+    back = back_material(emblem)
     card.data.materials.append(face_material(rarity, palette, tier))
-    card.data.materials.append(back_material(palette, emblem))
+    card.data.materials.append(back)
     card.data.materials.append(metal_material("Edge", palette["metal"], 0.25))
+    animate_eyes(back, rarity, lambda s: card_eyes(rarity, s))
+    lid = back.node_tree.nodes["Lid"].outputs[0]
+    for frame in ALL_FRAMES:
+        key_value(lid, frame, lid_at(seconds_at(frame)))
 
     gold = metal_material("Gold", palette["metal"], 0.2, palette["glow"], 0.6)
     # The stars glow warm at every rarity, so they read on any face.
@@ -879,10 +1046,21 @@ def build_card(scene, rarity, palette, tier, emblem):
 
     # Text extrudes both ways from its plane, so it sits a full depth out
     # from the face; otherwise it would poke through the back.
-    rank = link(scene, text_object("Rank", palette["rank"], 1.6, 0.004, gold))
+    # It has a metal of its own, which glows as it hits.
+    rank_gold = metal_material("RankGold", palette["metal"], 0.2, palette["glow"], 0.6)
+    rank = link(scene, text_object("Rank", palette["rank"], 1.6, 0.004, rank_gold))
     rank.data.shear = 0.18
     rank.parent = card
-    rank.location = (0, face_y - 0.0065, RANK_Z)
+    glow = rank_gold.node_tree.nodes["Principled BSDF"].inputs["Emission Strength"]
+    rest = tier["rest"][1]
+    for frame in frames_between(RANK_AT[rarity] - 0.1, TOTAL_SECONDS):
+        location, scale = rank_pose(rarity, seconds_at(frame))
+        rank.location = Vector((0, face_y - 0.0065, RANK_Z)) + location
+        rank.scale = (scale, scale, scale)
+        rank.keyframe_insert("location", frame=frame)
+        rank.keyframe_insert("scale", frame=frame)
+        key_value(glow, frame, rest + (5 - rest) * since_rank(rarity, seconds_at(frame), 0.25))
+    set_linear(rank)
 
     # Thin rules above and below the label area.
     for index, z in enumerate((LABEL_BOX[3] + 0.02, LABEL_BOX[1] - 0.02)):
@@ -901,7 +1079,6 @@ def build_card(scene, rarity, palette, tier, emblem):
             gem.location = (side * 0.86, face_y - 0.004, z)
 
     # Stars, stamped in one by one after the landing.
-    stars = []
     spacing = 0.4  # starSpacing in cardpack.go
     for i in range(rarity):
         star = link(scene, extrude_outline(f"Star{i}", star_outline(5, 0.17, 0.072), 0.005))
@@ -916,11 +1093,30 @@ def build_card(scene, rarity, palette, tier, emblem):
             return (x, face_y - 0.006 - 0.25 * (1 - p) * (p > 0), STARS_Z), (0, 0, (1 - p) * 1.4), max(pop, 0.0001)
 
         bake(star, frames_between(appear - 0.1, appear + 0.4), star_pose)
-        stars.append((star, appear, x))
+
+    flip = flip_frame()
+    for part in [card] + list(card.children):
+        key_hidden(part, (1, True), (frame_at(RANK_AT[rarity]) - 2 if part is rank else flip, False))
+    blank = link(scene, card_mesh("Blank"))
+    blank.parent = card
+    for material in (back, back, metal_material("BlankEdge", GOLD, 0.25)):
+        blank.data.materials.append(material)
+    key_hidden(blank, (1, False), (flip, True))
 
     flex_card(scene, card)
-    build_core(scene, card, palette, tier)
-    return card, stars
+    build_core(scene, card, rarity)
+    return card
+
+
+def rank_pose(rarity, s):
+    """The rank letter being stamped on: where it is from its place on the card,
+    and its size. It drops in from the camera's side and from above, clear of
+    the label, which the bot draws over everything, and squashes as it hits."""
+    hit = RANK_AT[rarity]
+    if s < hit - 1e-6:
+        left = 1 - progress(s, hit - 0.10, hit) ** 2
+        return Vector((0, -0.6, 0.38)) * left, lerp(1.0, 1.6, left)
+    return Vector((0, 0, 0)), lerp(0.94, 1.0, progress(s, hit, hit + 2 / FPS))
 
 
 # --- the pack -------------------------------------------------------------
@@ -972,10 +1168,12 @@ def foil_cache(folder):
 
 
 def render_prints(folder):
-    """Draws what is stamped on the foil, and the emblem on the card's back,
-    as white-on-black images: printed, they bend with what carries them."""
+    """Draws what is stamped on the pack and on the card's back: printed, it
+    bends with what carries it. Red is gold stamping, green the opening of the
+    cat's eyes around the pupils, black the bare foil."""
     paths = []
-    for name, width, height, scale in (("pack-print", PACK_W, PACK_H, 0.5), ("card-emblem", CARD_W, CARD_H, 0.46)):
+    for name, width, height, scale, origin in (("cat-pack", PACK_W, PACK_H, 0.68, 0.23),
+                                               ("cat-card", CARD_W, CARD_H, BACK_CAT_SCALE, BACK_CAT_Z)):
         path = os.path.join(folder, f"{name}.png")
         paths.append(path)
         if os.path.exists(path):
@@ -985,16 +1183,18 @@ def render_prints(folder):
         scene.eevee.taa_render_samples = 16
         scene.view_settings.view_transform = "Raw"
         scene.render.resolution_x, scene.render.resolution_y = round(width * 400), round(height * 400)
-        scene.world = bpy.data.worlds.new(f"{PREFIX}PrintWorld")
-        scene.world.color = (0, 0, 0)
-        material, nodes, links = node_material("Ink")
-        emission = nodes.new("ShaderNodeEmission")
-        links.new(emission.outputs[0], nodes.new("ShaderNodeOutputMaterial").inputs["Surface"])
-        for piece, loops in moon_cat_emblem(scale):
-            shape = link(scene, flat_shape(f"Print{piece}", loops, 0.002, material))
-            shape.location.z = 0.3 if name == "pack-print" else 0.0
-        if name == "pack-print":
-            title = link(scene, text_object("PrintTitle", "WISH", 0.42, 0.001, material))
+        inks = {}
+        for ink, color in (("gold", (1, 0, 0, 1)), ("none", (0, 0, 0, 1)), ("eye", (0, 1, 0, 1))):
+            inks[ink], nodes, links = node_material(f"Ink{ink}")
+            emission = nodes.new("ShaderNodeEmission")
+            emission.inputs["Color"].default_value = color
+            links.new(emission.outputs[0], nodes.new("ShaderNodeOutputMaterial").inputs["Surface"])
+        for k, (piece, ink, loop) in enumerate(cat_face_emblem(scale)):
+            shape = link(scene, flat_shape(f"Print{piece}", [loop], 0.002, inks[ink]))
+            # Each piece lies a little nearer the camera than the last, and covers it.
+            shape.location = (0, -0.01 * k, origin)
+        if name == "cat-pack":
+            title = link(scene, text_object("PrintTitle", "WISH", 0.42, 0.001, inks["gold"]))
             title.data.space_character = 1.4
             title.location.z = -0.85
         data = bpy.data.cameras.new(f"{PREFIX}Print")
@@ -1010,18 +1210,21 @@ def render_prints(folder):
 
 
 def print_mask(nodes, links, vector, path):
-    """The brightness of a printed image at the given coordinates."""
+    """Where a printed image has gold stamping, and where the cat's eyes are,
+    at the given coordinates."""
     image = nodes.new("ShaderNodeTexImage")
     image.image = bpy.data.images.load(path, check_existing=True)
     image.image.colorspace_settings.name = "Non-Color"
     image.extension = "CLIP"
     links.new(vector, image.inputs["Vector"])
-    return image.outputs["Color"]
+    channels = nodes.new("ShaderNodeSeparateColor")
+    links.new(image.outputs["Color"], channels.inputs[0])
+    return channels.outputs["Red"], channels.outputs["Green"]
 
 
 def foil_material(pack_print):
     """Printed metal foil: midnight blue with a holographic sunburst, gold
-    stamping, crimped seals with a zigzag cut, bare silver inside, and a pale
+    stamping, a cat whose eyes can light up, crimped seals with a zigzag cut, bare silver inside, and a pale
     stretched lip where it has torn."""
     material, nodes, links = node_material("Foil")
     output = nodes.new("ShaderNodeOutputMaterial")
@@ -1050,7 +1253,7 @@ def foil_material(pack_print):
     noise.inputs["Detail"].default_value = 5
     noise.inputs["Roughness"].default_value = 0.6
     links.new(space.outputs[0], noise.inputs["Vector"])
-    stamped = print_mask(nodes, links, coords.outputs["UV"], pack_print)
+    stamped, eyes = print_mask(nodes, links, coords.outputs["UV"], pack_print)
     stripe = None
     for center in (PACK_H / 2 - SEAL - 0.16, PACK_H / 2 - SEAL - 0.22):
         band = map_range(nodes, links, m("ABSOLUTE", m("SUBTRACT", m("ABSOLUTE", z), center)), 0.015, 0.009)
@@ -1082,10 +1285,12 @@ def foil_material(pack_print):
     links.new(hue, rainbow.inputs[0])
     rainbow.inputs[1].default_value = 0.72
     rainbow.inputs[2].default_value = 0.75
-    window = m("MULTIPLY", map_range(nodes, links, radius, 0.7, 0.95), map_range(nodes, links, m("ABSOLUTE", z), PACK_H / 2 - SEAL - 0.22, PACK_H / 2 - SEAL - 0.28))
+    window = m("MULTIPLY", map_range(nodes, links, radius, 0.80, 1.05), map_range(nodes, links, m("ABSOLUTE", z), PACK_H / 2 - SEAL - 0.22, PACK_H / 2 - SEAL - 0.28))
     base = mix_rgb(nodes, links, m("MULTIPLY", m("ADD", m("MULTIPLY", ray, 0.42), 0.12), window), (0.07, 0.12, 0.36), rainbow.outputs[0])
     base = mix_rgb(nodes, links, gold, base, (1.0, 0.7, 0.27))
     base = mix_rgb(nodes, links, geometry.outputs["Backfacing"], base, (0.86, 0.87, 0.9))
+
+    eye_nodes(nodes, links, bsdf, m("MULTIPLY", eyes, m("SUBTRACT", 1.0, geometry.outputs["Backfacing"])))
 
     # Above the tear front, which is keyed, the torn lip shows its raw core.
     front = nodes.new("ShaderNodeValue")
@@ -1194,7 +1399,13 @@ def pack_matrix(s):
     return Matrix.Translation(held - turned.to_3x3() @ Vector((pack_slide(s), 0, 0))) @ turned
 
 
-def build_pack(scene, foil, pack_print):
+def pack_eyes(s):
+    """How bright the cat's eyes on the pack are: they light up just before the
+    first tug, and go out as the foil crumples."""
+    return 5 * smooth(progress(s, 1.35, 1.50)) * (1 - smooth(progress(s, 1.80, 2.00)))
+
+
+def build_pack(scene, rarity, foil, pack_print):
     """The simulated foil as one mesh, played from a point cache so Cycles can
     blur its motion."""
     data = np.load(foil)
@@ -1209,7 +1420,9 @@ def build_pack(scene, foil, pack_print):
     flat[:, 0] = np.where(data["layer"] > 0.5, 1 - flat[:, 0], flat[:, 0])
     mesh.uv_layers.new(name="UVMap").data.foreach_set("uv", flat[corners].astype(np.float32).ravel())
     mesh.attributes.new("edge", "FLOAT", "POINT").data.foreach_set("value", data["edge"].astype(np.float32))
-    mesh.materials.append(foil_material(pack_print))
+    material = foil_material(pack_print)
+    animate_eyes(material, rarity, pack_eyes)
+    mesh.materials.append(material)
     link(scene, pack)
     path = foil.replace(".npz", ".pc2")
     foil_sim.write_pc2(path, points, 1)
@@ -1221,24 +1434,32 @@ def build_pack(scene, foil, pack_print):
     smoother.levels = smoother.render_levels = 1
     pack.cycles.use_deform_motion = True
     pack.cycles.motion_steps = 2
-    for frame, hidden in ((1, False), (frame_at(PACK_GONE) - 1, False), (frame_at(PACK_GONE), True)):
-        pack.hide_render = hidden
-        pack.keyframe_insert("hide_render", frame=frame)
+    key_hidden(pack, (1, False), (frame_at(PACK_GONE) - 1, False), (frame_at(PACK_GONE), True))
     return pack
 
 
-def core_strength(s):
-    """How brightly the card shines, 0 to 1: it wakes inside the closed pack,
-    where no one can see it, blazes as the foil opens, and settles before it
-    spins."""
+def core_strength(rarity, s):
+    """How brightly the card's rim shines, 0 to 1 and over after the blinks: it
+    wakes inside the closed pack, where no one can see it, blazes as the foil
+    opens, settles before the card turns, and goes out while it whips round. It
+    flares as the card lands and as the rank letter hits, and stays lit after
+    that at 4 and 5 stars."""
     wake = smooth(progress(s, TREMBLE_START, TUGS[0][1]))
     surge = 1 + 0.5 * math.sin(math.pi * progress(s, TUGS[1][0], SLIDE_START + 0.1))
     flicker = 1 - 0.1 * (0.5 + 0.5 * math.sin(s * 47)) * (1 - progress(s, TEAR, SLIDE_START))
-    calm = 1 - smooth(progress(s, SLIDE_START + 0.1, SPIN_START + 0.1))
-    return wake * surge * flicker * calm / 1.5
+    settled = lerp(wake * surge * flicker / 1.5, 0.14, smooth(progress(s, SLIDE_START + 0.1, SPIN[0])))
+    # Out while the card whips round, or its blur would look like a slab.
+    settled *= 1 - smooth(progress(s, 2.90, 2.97)) * (1 - smooth(progress(s, 3.30, 3.38)))
+    shine = settled * show_power(rarity, s) * breath(s, 0.25) * (1 - smooth(progress(s, SNAP_START - 0.03, SNAP_START + 0.05)))
+    # From the frame after the landing: the blur of the last bit of the turn
+    # would smear it over the whole face.
+    flare = TIERS[rarity]["back"] * math.exp(-(s - LAND) / 0.10) if s > LAND + 0.5 / FPS else 0.0
+    flare += TIERS[rarity]["stamp"][0] / 5000 * since_rank(rarity, s, 0.12)
+    rest = TIERS[rarity]["rest"][0] * smooth(progress(s, RANK_AT[rarity], RANK_AT[rarity] + 0.3)) * swell(rarity, s)
+    return shine + flare + rest
 
 
-def build_core(scene, card, palette, tier):
+def build_core(scene, card, rarity):
     """The light in the pack: a band around the card's rim. The foil is opaque,
     so it is seen only where the foil has torn."""
     outline = rounded_rect(CARD_W + 0.012, CARD_H + 0.012, CARD_RADIUS)
@@ -1247,16 +1468,21 @@ def build_core(scene, card, palette, tier):
     band = link(scene, make_mesh("Core", verts, [(i, (i + 1) % n, n + (i + 1) % n, n + i) for i in range(n)]))
     material, nodes, links = node_material("Core")
     emission = nodes.new("ShaderNodeEmission")
-    emission.inputs["Color"].default_value = (*[lerp(a, b, 0.25) for a, b in zip(palette["glow"], palette["core"])], 1)
-    links.new(emission.outputs[0], nodes.new("ShaderNodeOutputMaterial").inputs["Surface"])
+    lit = nodes.new("ShaderNodeMixShader")
+    links.new(nodes.new("ShaderNodeBsdfTransparent").outputs[0], lit.inputs[1])
+    links.new(emission.outputs[0], lit.inputs[2])
+    links.new(lit.outputs[0], nodes.new("ShaderNodeOutputMaterial").inputs["Surface"])
     band.data.materials.append(material)
     band.parent = card
     band.modifiers.new("Flex", "LATTICE").object = bpy.data.objects[f"{PREFIX}Flex"]
     for frame in ALL_FRAMES:
-        strength = core_strength(seconds_at(frame))
-        key_value(emission.inputs["Strength"], frame, tier["core"] * strength)
-        band.hide_render = strength < 0.002
-        band.keyframe_insert("hide_render", frame=frame)
+        s = seconds_at(frame)
+        strength = core_strength(rarity, s)
+        key_value(emission.inputs["Strength"], frame, CORE_POWER * strength)
+        key_value(emission.inputs["Color"], frame, (*hot_color(rarity, s), 1))
+        # An unlit band is clear, not hidden: Cycles blurs an object that comes
+        # back out of hiding from wherever it last rendered.
+        key_value(lit.inputs["Fac"], frame, clamp01(strength / 0.01))
 
 
 # --- effects ----------------------------------------------------------------
@@ -1280,6 +1506,17 @@ def flutter(origin, velocity, drag, sway, phase, t):
     return origin + velocity * glide + Vector((rock, 0.4 * rock, -fall * (t - glide)))
 
 
+def on_card(point, margin, box=(-CARD_W / 2, -CARD_H / 2, CARD_W / 2, CARD_H / 2)):
+    """Whether point is between the camera and the landed card, over the box on
+    it (left, bottom, right, top, from the card's centre) or within margin."""
+    if point.y > CARD_REST.y + 0.3:
+        return False
+    near = (CARD_REST.y - CAMERA_HOLD.y) / (point.y - CAMERA_HOLD.y)
+    x = point.x * near - CARD_REST.x
+    z = CAMERA_HOLD.z + (point.z - CAMERA_HOLD.z) * near - CARD_REST.z
+    return box[0] - margin < x < box[2] + margin and box[1] - margin < z < box[3] + margin
+
+
 def throw(scene, piece, start, life, path, spin, turn):
     """Keys a scrap that shows only while it flies."""
     piece.rotation_mode = "XYZ"
@@ -1289,18 +1526,16 @@ def throw(scene, piece, start, life, path, spin, turn):
         return path(t), Euler([a + b * t for a, b in zip(turn, spin)]), None
 
     bake(piece, frames_between(start - 0.05, start + life), pose)
-    for frame, hidden in ((1, True), (frame_at(start), False), (min(LAST_FRAME, frame_at(start + life)), start + life < TOTAL_SECONDS)):
-        piece.hide_render = hidden
-        piece.keyframe_insert("hide_render", frame=frame)
+    key_hidden(piece, (1, True), (frame_at(start), False), (min(LAST_FRAME, frame_at(start + life)), start + life < TOTAL_SECONDS))
 
 
-def build_scraps(scene, tier, seed):
+def build_scraps(scene, seed):
     """Crumbs of foil that break off as the tear runs, lit by what comes out
     of the slit."""
     rng = random.Random(seed)
     silver = metal_material("Scrap", (0.9, 0.9, 0.93), 0.25)
     blue = metal_material("ScrapPrint", (0.1, 0.16, 0.42), 0.22)
-    for i in range(tier["scraps"]):
+    for i in range(SCRAPS):
         piece = link(scene, scrap(f"Scrap{i}", rng.uniform(0.012, 0.038), rng, silver if i % 3 else blue))
         first, last, _ = TUGS[0 if i % 4 == 0 else 1]
         start = rng.uniform(first + 0.02, last)
@@ -1312,21 +1547,26 @@ def build_scraps(scene, tier, seed):
               [rng.uniform(-16, 16) for _ in range(3)], [rng.uniform(0, 6.3) for _ in range(3)])
 
 
-def build_burst(scene, palette, tier, seed):
-    """Metal confetti blown out from behind the card as it stops; it hangs in
-    the light and flutters down."""
-    rng = random.Random(seed + 1)
+def build_confetti(scene, palette, name, count, begin, seed):
+    """Metal confetti blown out from behind the card at begin; it hangs in the
+    light and flutters down."""
+    rng = random.Random(seed)
     warm = tuple(lerp(a, b, 0.35) for a, b in zip(palette["metal"], palette["glow"]))
-    mats = [metal_material("Confetti0", warm, 0.18), metal_material("Confetti1", palette["metal"], 0.12),
-            metal_material("Confetti2", tuple(lerp(a, b, 0.5) for a, b in zip(palette["glow"], palette["core"])), 0.2)]
-    for i in range(tier["burst"]):
-        piece = link(scene, scrap(f"Confetti{i}", rng.uniform(0.02, 0.055), rng, mats[i % 3]))
+    mats = [metal_material(f"{name}0", warm, 0.18), metal_material(f"{name}1", palette["metal"], 0.12),
+            metal_material(f"{name}2", tuple(lerp(a, b, 0.5) for a, b in zip(palette["glow"], palette["core"])), 0.2)]
+    for i in range(count):
+        piece = link(scene, scrap(f"{name}{i}", rng.uniform(0.02, 0.055), rng, mats[i % 3]))
         angle = rng.uniform(0, 2 * math.pi)
         origin = CARD_REST + Vector((math.cos(angle) * CARD_W * 0.35, rng.uniform(0.2, 0.6), math.sin(angle) * CARD_H * 0.35))
         speed = rng.uniform(4.0, 16.0)
         velocity = Vector((math.cos(angle) * speed, rng.uniform(-7.0, 5.0), math.sin(angle) * speed * 1.2 + 2.5))
         drag, sway, phase = rng.uniform(4.0, 9.0), rng.uniform(0.05, 0.2), rng.uniform(0, 6.3)
-        start = LAND - 0.03 + rng.uniform(0, 0.08)
+        start = begin + rng.uniform(0, 0.05)
+        # A speck over the label would read as a tone mark or a dot.
+        for frame in frames_between(max(start, LABEL_IN[1]), TOTAL_SECONDS):
+            if on_card(flutter(origin, velocity, drag, sway, phase, max(0.0, seconds_at(frame) - start)), 0.12, LABEL_BOX):
+                velocity.y = abs(velocity.y) + 1.5
+                break
         throw(scene, piece, start, TOTAL_SECONDS, lambda t, o=origin, v=velocity, d=drag, w=sway, p=phase: flutter(o, v, d, w, p, t),
               [rng.uniform(-13, 13) for _ in range(3)], [rng.uniform(0, 6.3) for _ in range(3)])
 
@@ -1349,17 +1589,38 @@ def build_embers(scene, palette, tier, seed):
         sway = rng.uniform(0.6, 1.6)
         phase = rng.uniform(0, 6.3)
         start = 0.0 if not after else LAND + rng.uniform(-0.1, 1.6)
+        # Nothing may drift over the landed card: a speck beside the label would
+        # read as a tone mark or a dot. The near embers rise either side of the
+        # card and the rest behind it.
+        if after and y < -3:
+            y += 1.5
+            near = (CARD_REST.y - CAMERA_HOLD.y) / (y - CAMERA_HOLD.y)
+            x = math.copysign(CARD_W / 2 + 0.12 + 0.15 * near + 0.16 * abs(x), x) / near
+        elif after:
+            y = lerp(0.3, 3.5, (y + 3) / 6.5)
 
-        def pose(s, x=x, y=y, z0=z0, rise=rise, sway=sway, phase=phase, start=start, after=after):
+        def drift(s, x=x, y=y, z0=z0, rise=rise, sway=sway, phase=phase, start=start):
+            t = s - start
+            return Vector((x + 0.15 * math.sin(t * sway + phase), y, z0 + rise * t))
+
+        crosses = not after and any(on_card(drift(seconds_at(f)), 0.1) for f in range(frame_at(LAND), LAST_FRAME + 1))
+
+        def pose(s, drift=drift, phase=phase, start=start, after=after, crosses=crosses):
             t = s - start
             if t < 0:
-                return Vector((x, y, z0)), None, 0.0001
-            location = Vector((x + 0.15 * math.sin(t * sway + phase), y, z0 + rise * t))
+                return drift(start), None, 0.0001
             twinkle = 0.75 + 0.25 * math.sin(t * 5 + phase)
             fade = smooth(clamp01(t / 0.4)) if after else 1.0
-            return location, None, max(0.0001, twinkle * fade)
+            if crosses:
+                # The flash of the landing hides it going out.
+                fade = 1 - smooth(progress(s, LAND - 0.1, LAND + 0.05))
+            return drift(s), None, max(0.0001, twinkle * fade)
 
         bake(mote, frames_between(start - 0.05, TOTAL_SECONDS) if after else ALL_FRAMES, pose)
+        if after:
+            # Even too small to see, it would shift the noise of the render and
+            # so tell the rarities apart.
+            key_hidden(mote, (1, True), (frame_at(start), False))
 
 
 def plain_material(name, color, roughness, bump_scale, bump_height, specular=0.5):
@@ -1402,14 +1663,15 @@ def build_haze(scene):
     haze.location.y = -12
     material, nodes, links = node_material("Haze")
     scatter = nodes.new("ShaderNodeVolumeScatter")
-    scatter.inputs["Density"].default_value = 0.035
     scatter.inputs["Anisotropy"].default_value = 0.35
     links.new(scatter.outputs[0], nodes.new("ShaderNodeOutputMaterial").inputs["Volume"])
     haze.data.materials.append(material)
-    # Nothing shines in it until the pack tears, and it is slow to render.
-    for frame, hidden in ((1, True), (frame_at(TUGS[0][0]) - 1, False)):
-        haze.hide_render = hidden
-        haze.keyframe_insert("hide_render", frame=frame)
+    # Nothing shines in it until the pack tears, and it is slow to render. It
+    # thickens slowly, since it dims the wall behind.
+    first = frame_at(TUGS[0][0]) - 1
+    key_hidden(haze, (1, True), (first, False))
+    for frame in range(first, frame_at(TEAR) + 1):
+        key_value(scatter.inputs["Density"], frame, 0.035 * smooth(progress(seconds_at(frame), seconds_at(first), TEAR)))
 
 
 def build_world(scene):
@@ -1424,7 +1686,7 @@ def build_world(scene):
     scene.world = world
 
 
-def build_blades(scene, light_at):
+def build_blades(scene):
     """Uneven blades in front of the light behind the card. They split it into
     shafts that fan out round the card through the haze. Out of the camera's
     sight; only their shadows show."""
@@ -1440,20 +1702,52 @@ def build_blades(scene, light_at):
         faces.append((base, base + 1, base + 3, base + 2))
         angle = end + rng.uniform(0.05, 0.26)
     blades = link(scene, make_mesh("Blades", verts, faces))
-    blades.location = light_at + Vector((0, -0.35, 0))
     blades.visible_camera = False
     blades.visible_glossy = False
     blades.data.materials.append(plain_material("Blades", (0.0, 0.0, 0.0), 0.9, 1.0, 0.0, 0.0))
-    for frame, hidden in ((1, True), (frame_at(SPIN_START), False)):
-        blades.hide_render = hidden
-        blades.keyframe_insert("hide_render", frame=frame)
+    key_hidden(blades, (1, True), (frame_at(SPIN_START), False))
     return blades
 
 
-def build_lights(scene, palette, tier):
+def blade_angle(rarity, s):
+    """How far the beams have turned: a slow drift, faster after the rank hit."""
+    return 0.09 * min(s, RANK_AT[rarity]) + TIERS[rarity]["turn"] * max(0.0, s - RANK_AT[rarity])
+
+
+def show_light(rarity, s):
+    """The energy of the three lights that carry the show: the one behind the
+    card, the wash on the wall and the rims. They rise as the card turns, step
+    up with each blink, sink in the breath, and burst at the landing and at the
+    rank hit."""
+    tier = TIERS[rarity]
+    charge = smooth(progress(s, *SPIN)) * breath(s, 0.2) * (1 - smooth(progress(s, LAND - 0.05, LAND + 0.15)))
+    charge *= show_power(rarity, s)
+    reveal = smooth(progress(s, LAND - 0.10, LAND + 0.20))
+    hit = math.exp(-(s - LAND) / 0.28) if s >= LAND else smooth(progress(s, LAND - 0.067, LAND))
+    stamp = since_rank(rarity, s, 0.25)
+    flash = 1200 * charge + (2700 * reveal + 6500 * hit) * tier["back"] + tier["stamp"][0] * stamp
+    wash = 700 * charge + (900 * reveal + 3000 * hit) * tier["back"]
+    rims = 140 + 350 * charge + (700 * reveal + 500 * hit) * tier["back"] + tier["stamp"][1] * stamp
+    if rarity == 5 and s < RANK_AT[5] - 1e-6:
+        # A second breath, before the biggest beat.
+        dim = 1 - 0.3 * smooth(progress(s, 5.22, 5.32))
+        flash, wash, rims = flash * dim, wash * dim, rims * dim
+    return flash * swell(rarity, s), wash * swell(rarity, s), rims
+
+
+def keep_off(lights, name):
+    """Makes lights light everything but the object called name."""
+    unlit = bpy.data.collections.new(f"{PREFIX}Unlit{name}")
+    unlit.objects.link(bpy.data.objects[f"{PREFIX}{name}"])
+    unlit.collection_objects[0].light_linking.link_state = "EXCLUDE"
+    for obj in lights:
+        obj.light_linking.receiver_collection = unlit
+
+
+def build_lights(scene, rarity):
     """A photographer's set: long softboxes either side that draw the foil's
-    folds, one that slides across while the pack waits, and a coloured light
-    behind that comes up with the card."""
+    folds, one that slides across while the pack waits, one either
+    side for what turns, and coloured lights behind that carry the show."""
 
     def light(name, kind, location, energy, color, size=(1.0, 1.0), target=(0, 0.5, 0)):
         data = bpy.data.lights.new(f"{PREFIX}{name}", kind)
@@ -1483,44 +1777,57 @@ def build_lights(scene, palette, tier):
     gleam = light("Gleam", "AREA", (1.1, -13.0, 0.4), 85, (1.0, 0.98, 0.94), (0.7, 11.0))
     gleam.rotation_euler.rotate_axis("Z", math.radians(28))
     glint = light("Glint", "AREA", (-7, -7.0, 0.8), 320, (1.0, 0.97, 0.92), (0.5, 9.0))
+    # Broad and dim, either side: what the pack's face mirrors as it swings back
+    # to the front, and what the gold on the card's back mirrors as it turns.
+    sides = [light(f"Side{i}", "AREA", (side * 5.2, -0.6, 0.6), 0, (0.86, 0.9, 1.0), (5.0, 6.0)) for i, side in enumerate((-1, 1))]
     rims = [light(f"Rim{i}", "AREA", (side * 3.6, 4.2, 2.6), 0, NEUTRAL, (1.0, 5.0)) for i, side in enumerate((-1, 1))]
     # Washes the wall and floor behind the card.
-    wash = light("Wash", "SPOT", (0, 3.0, -2.6), 0, palette["glow"], (0.4, 0.4), (0, 8, 1.2))
+    wash = light("Wash", "SPOT", (0, 3.0, -2.6), 0, NEUTRAL, (0.4, 0.4), (0, 8, 1.2))
     wash.data.spot_size, wash.data.spot_blend = math.radians(120), 1.0
     pool = light("Pool", "AREA", (0, 4.5, 6.0), 900, (0.45, 0.6, 1.0), (4.0, 1.0), (0, 8, 1.5))
-    # The flash of the landing, behind the card so it lights the confetti.
-    at = CARD_REST + Vector((0, 1.3, 0.1))
-    flash = light("Flash", "SPOT", tuple(at), 0, palette["shaft"], (0.05, 0.05), tuple(at + Vector((0, -1, 0))))
+    # The light of the show, behind the card so it draws beams round it and
+    # lights the confetti.
+    at = CARD_REST + Vector((0, 0, 0.1))
+    flash = light("Flash", "SPOT", tuple(at), 0, NEUTRAL, (0.05, 0.05), tuple(at + Vector((0, -1, 0))))
     # Wide, but not so wide that it slips past the blades.
     flash.data.spot_size, flash.data.spot_blend = math.radians(150), 0.35
     # The blades would cut a hard line across the floor; Wash lights it.
-    unlit = bpy.data.collections.new(f"{PREFIX}Unlit")
-    unlit.objects.link(bpy.data.objects[f"{PREFIX}Floor"])
-    flash.light_linking.receiver_collection = unlit
-    unlit.collection_objects[0].light_linking.link_state = "EXCLUDE"
-    blades = build_blades(scene, flash.location)
+    keep_off([flash], "Floor")
+    # The card's back would mirror them as hard-edged panes when it turns edge on.
+    keep_off(rims, "Blank")
+    blades = build_blades(scene)
+    blades.location = at
     for frame in ALL_FRAMES:
         s = seconds_at(frame)
-        reveal = smooth(progress(s, LAND - 0.35, LAND + 0.25))
-        # The light behind builds as the card spins.
-        charge = smooth(progress(s, SPIN_START + 0.1, LAND - 0.2))
-        hit = math.exp(-max(0.0, s - LAND) / 0.28) if s >= LAND else smooth(progress(s, LAND - 0.1, LAND))
-        for obj in rims:
-            obj.data.energy = 140 + (700 * reveal + 500 * hit) * tier["back"]
-            obj.data.color = hidden_glow(palette, s)
+        energies = show_light(rarity, s)
+        for obj, energy, key_name in ((flash, energies[0], "shaft"), (wash, energies[1], "glow"),
+                                      (rims[0], energies[2], "glow"), (rims[1], energies[2], "glow")):
+            obj.data.energy = energy
+            obj.data.color = show_color(rarity, s, key_name)
             obj.data.keyframe_insert("energy", frame=frame)
             obj.data.keyframe_insert("color", frame=frame)
-        wash.data.energy = (700 * reveal + 900 * hit) * tier["back"]
-        wash.data.keyframe_insert("energy", frame=frame)
-        flash.data.energy = (500 * charge + 2200 * reveal + 6500 * hit) * tier["back"]
-        flash.data.keyframe_insert("energy", frame=frame)
-        blades.rotation_euler.y = 0.09 * s
+        # They follow the card, or the light would shine through it.
+        flash.location.y = card_depth(s) + 1.3
+        blades.location.y = card_depth(s) + 0.95
+        flash.keyframe_insert("location", index=1, frame=frame)
+        blades.keyframe_insert("location", index=1, frame=frame)
+        blades.rotation_euler.y = blade_angle(rarity, s)
         blades.keyframe_insert("rotation_euler", index=1, frame=frame)
         # The front lights give way to the light from the tear, then come back
-        # up, softer, for the card.
-        dip = smooth(progress(s, TUGS[0][0], TEAR)) * (1 - smooth(progress(s, CARD_CLEAR, LAND)))
+        # up for the card, sink again as the cat stares, and are softer once the
+        # card's own light is on.
+        dip = smooth(progress(s, TUGS[0][0], TEAR)) * (1 - smooth(progress(s, 2.60, 3.10)))
+        dip = max(dip, 1.5 * smooth(progress(s, 3.20, BLINKS[0])) * (1 - smooth(progress(s, SNAP_START, LAND))))
+        reveal = smooth(progress(s, LAND - 0.10, LAND + 0.20))
         for obj, energy in ((key, 420), (fill, 200), (top, 260), (front, 360)):
-            obj.data.energy = energy * (1 - 0.45 * dip) * lerp(1.0, 0.45 if obj is front else 0.7, reveal)
+            obj.data.energy = energy * (1 - 0.45 * dip) * lerp(1.0, 0.3 if obj is front else 0.7, reveal)
+            obj.data.keyframe_insert("energy", frame=frame)
+        # The left one alone for the pack, both for the card's turn and its snap.
+        pack_side = smooth(progress(s, 0.75, 0.95)) * (1 - smooth(progress(s, 1.15, 1.30)))
+        card_side = smooth(progress(s, 2.92, 3.02)) * (1 - smooth(progress(s, 3.28, 3.38)))
+        card_side += smooth(progress(s, 4.10, 4.17)) * (1 - smooth(progress(s, 4.24, 4.30)))
+        for obj, level in zip(sides, (pack_side + card_side, card_side)):
+            obj.data.energy = 260 * level
             obj.data.keyframe_insert("energy", frame=frame)
         # Colder light on the wall gives way to the rarity's.
         pool.data.energy = 900 * (1 - 0.85 * smooth(progress(s, TUGS[0][0], LAND)))
@@ -1529,8 +1836,8 @@ def build_lights(scene, palette, tier):
         glint.keyframe_insert("location", index=0, frame=frame)
         glint.data.energy = 320 * (1 - smooth(progress(s, 1.0, 1.3)))
         glint.data.keyframe_insert("energy", frame=frame)
-    set_linear(glint)
-    set_linear(blades)
+    for obj in (glint, blades, flash):
+        set_linear(obj)
 
 
 # --- motion ---------------------------------------------------------------
@@ -1546,39 +1853,63 @@ def shake(s, start, length, amplitude, rate):
 
 def card_spin(s):
     """The card's turn about its upright axis: it lies back to front in the
-    pack, winds back a little, whips round 3.5 turns, and comes to rest face on
-    with a last swing past."""
+    pack, winds back a little, turns once, stares back to the camera, recoils,
+    and snaps half a turn to rest face on with a last swing past."""
     wind = -math.radians(24) * smooth(progress(s, CARD_CLEAR - 0.1, SPIN_START + 0.1))
-    if s < SPIN_START + 0.1:
+    if s < SPIN[0]:
         return math.pi + wind
-    p = progress(s, SPIN_START + 0.1, LAND)
-    turn = 1 - (1 - p ** 1.25) ** 2.2
-    spin = lerp(math.pi + wind, 8 * math.pi, turn)
-    t = max(0.0, s - LAND)
-    return spin + math.radians(5) * math.exp(-t / 0.22) * math.sin(2 * math.pi * t / 0.7)
+    if s < SNAP_START:
+        recoil = -math.radians(8) * smooth(progress(s, *BREATH))
+        return lerp(math.pi + wind, 3 * math.pi, smooth(progress(s, *SPIN))) + recoil
+    if s < LAND:
+        return lerp(3 * math.pi - math.radians(8), 4 * math.pi, progress(s, SNAP_START, LAND) ** 1.7)
+    t = s - LAND
+    return 4 * math.pi + math.radians(5) * math.exp(-t / 0.22) * math.sin(2 * math.pi * t / 0.7)
 
 
 def card_bend(s):
     """How far the card bows out of flat, in Blender units at its sides. Flat
-    before the label shows, since the label is drawn flat."""
-    pull = 0.05 * math.sin(math.pi * progress(s, SLIDE_START, CARD_CLEAR))
-    p = progress(s, SPIN_START, LABEL_IN[0])
-    whip = -0.11 * math.sin(math.pi * p ** 0.7) * (1 - p) ** 0.5
-    return pull + whip
+    from the landing on, since the label is drawn flat."""
+    bend = 0.05 * math.sin(math.pi * progress(s, SLIDE_START, CARD_CLEAR))
+    for start, end, whip in ((SPIN_START, SPIN[1], 0.11), (SNAP_START, LAND, 0.07)):
+        p = progress(s, start, end)
+        bend -= whip * math.sin(math.pi * p ** 0.7) * (1 - p) ** 0.5
+    return bend
 
 
-def card_matrix(s):
+# When the card leaves the place where the pack let go of it.
+LEAP = (SPIN_START + 0.04, SPIN[1])
+
+
+def card_place(s):
+    """Where the card is once the pack is torn, without the give of its landing
+    and of the rank hit: it hangs, comes forward as it turns, creeps closer as it
+    stares, recoils, and drives at the camera."""
+    glide = ease_out_quart(progress(s, *LEAP))
+    place = card_hold(s).lerp(Vector((CARD_REST.x, 0.2, CARD_REST.z)), glide)
+    place.z += 0.25 * math.sin(math.pi * glide) * (1 - glide)
+    place.y -= 0.15 * progress(s, SPIN[1], BREATH[0])
+    place.y += 0.30 * smooth(progress(s, *BREATH))
+    place.y -= 0.95 * progress(s, SNAP_START, LAND) ** 2.4
+    return place
+
+
+def card_depth(s):
+    """How far back the card is; the light behind it and the focus follow."""
+    return card_place(s).y
+
+
+def card_matrix(s, rarity=3):
     """Where the card is. Inside the pack it rides the pack's matrix, back to
     the camera; after the tear it hangs while the pack is dragged off it, then
-    leaps toward the camera, spinning, and stops with its weight behind it."""
+    goes through card_place, lands with its weight behind it, and gives as the
+    rank letter hits it. Only the landing and the hit depend on the rarity, and
+    the foil is gone by then, so the simulation leaves it out."""
     if s < TEAR:
         return pack_matrix(s) @ Matrix.Rotation(math.pi, 4, "Z")
-    p = progress(s, SPIN_START + 0.04, LAND)
-    glide = ease_out_quart(p)
-    # It spins up short of its place, then drives home and stops dead.
-    location = card_hold(s).lerp(CARD_REST + Vector((0, 1.2, 0)), glide)
-    location.y -= 1.2 * progress(s, LAND - 0.3, LAND) ** 2.4
-    location.z += 0.42 * math.sin(math.pi * glide) * (1 - glide)
+    tier = TIERS[rarity]
+    location = card_place(s)
+    p = progress(s, *LEAP)
     tilt = 0.4 * math.sin(math.pi * p) * (1 - p)
     roll = math.radians(9) * math.sin(2 * math.pi * p) * (1 - p)
     # Pulled askew by the foil, and back.
@@ -1586,20 +1917,25 @@ def card_matrix(s):
     # Its momentum carries it a little past, toward the camera, and back.
     t = max(0.0, s - LAND)
     past = math.exp(-t / 0.16) * math.sin(2 * math.pi * t / 0.62)
-    location.y -= 0.34 * past
+    location.y -= tier["past"] * past
     tilt -= 0.07 * past
+    # The rank letter knocks it away from the camera, its top edge first.
+    push, tip, _ = tier["knock"]
+    knock = since_rank(rarity, s, 0.12) * math.sin(2 * math.pi * (s - RANK_AT[rarity]) / 0.5)
+    location.y += push * knock
+    tilt -= math.radians(tip) * knock
     idle = smooth(progress(s, LAND + 0.1, LAND + 0.9))
     spin = card_spin(s)
     if idle > 0:
         location.z += idle * 0.035 * math.sin(t * 1.9)
         tilt += idle * 0.05 * math.sin(t * 1.3 + 0.4)
-        spin += idle * 0.11 * math.sin(t * 0.95)
+        spin += idle * 0.14 * math.sin(t * 0.95)
     rotation = Matrix.Rotation(roll, 4, "Y") @ Matrix.Rotation(spin, 4, "Z") @ Matrix.Rotation(tilt, 4, "X")
     return Matrix.Translation(location) @ rotation
 
 
-def animate_card(card):
-    bake_matrix(card, ALL_FRAMES, card_matrix)
+def animate_card(card, rarity):
+    bake_matrix(card, ALL_FRAMES, lambda s: card_matrix(s, rarity))
 
 
 def animate_sweeps(material):
@@ -1619,7 +1955,7 @@ def label_opacity(s):
     return smooth(progress(s, *LABEL_IN))
 
 
-def animate_camera(scene):
+def animate_camera(scene, rarity):
     data = bpy.data.cameras.new(f"{PREFIX}Camera")
     data.lens = 50
     data.sensor_fit = "VERTICAL"
@@ -1631,6 +1967,8 @@ def animate_camera(scene):
     camera = link(scene, bpy.data.objects.new(f"{PREFIX}Camera", data))
     scene.camera = camera
 
+    tier = TIERS[rarity]
+
     def camera_at(s):
         # A slow push in, a lean toward the tear, then in again for the card.
         y = lerp(CAMERA_START.y, -9.7, smooth(progress(s, 0.0, 1.5)))
@@ -1638,7 +1976,8 @@ def animate_camera(scene):
         x = 0.5 * smooth(progress(s, 1.35, 1.95)) * (1 - smooth(progress(s, 2.2, 2.85)))
         z = lerp(CAMERA_START.z, CAMERA_HOLD.z, smooth(progress(s, 0.0, LAND)))
         location = Vector((x, y, z))
-        location += shake(s, TUGS[0][0], 0.3, 0.03, 66) + shake(s, TUGS[1][1] - 0.05, 0.4, 0.06, 66) + shake(s, LAND, 0.5, 0.07, 64)
+        location += shake(s, TUGS[0][0], 0.3, 0.03, 66) + shake(s, TUGS[1][1] - 0.05, 0.4, 0.06, 66)
+        location += shake(s, LAND, 0.5, tier["shake"], 64) + shake(s, RANK_AT[rarity], 0.3, tier["knock"][2], 64)
         location += Vector((0.05 * math.sin(s * 0.7), 0, 0.03 * math.sin(s * 0.9)))
         return location
 
@@ -1646,15 +1985,20 @@ def animate_camera(scene):
     # Focus follows the pack, then the card.
     for frame in ALL_FRAMES:
         s = seconds_at(frame)
-        target_y = PACK_Y if s < SPIN_START else lerp(PACK_Y, CARD_REST.y, ease_out_quart(progress(s, SPIN_START, LAND)))
-        data.dof.focus_distance = target_y - camera_at(s).y
+        data.dof.focus_distance = (PACK_Y if s < SPIN_START else card_depth(s)) - camera_at(s).y
         data.dof.keyframe_insert("focus_distance", frame=frame)
     return camera
 
 
-def setup_compositor(scene, tier):
-    """What a lens adds to bright light: a little bloom, and streaks at the
-    higher rarities."""
+def streak_strength(rarity, s):
+    """How strongly bright light streaks: alike until the blinks tell the
+    rarities apart."""
+    strength = lerp(0.12, 0.0 if rarity == 3 else 0.12, smooth(progress(s, BLINKS[0], BLINKS[0] + BLINK_BLEND)))
+    return lerp(strength, 0.18 if rarity == 5 else strength, smooth(progress(s, BLINKS[1], BLINKS[1] + BLINK_BLEND)))
+
+
+def setup_compositor(scene, rarity):
+    """What a lens adds to bright light: a little bloom, and streaks."""
     tree = bpy.data.node_groups.new(f"{PREFIX}Compositor", "CompositorNodeTree")
     tree.interface.new_socket("Image", in_out="OUTPUT", socket_type="NodeSocketColor")
     layers = tree.nodes.new("CompositorNodeRLayers")
@@ -1665,31 +2009,29 @@ def setup_compositor(scene, tier):
     bloom.inputs["Size"].default_value = 0.75
     bloom.inputs["Strength"].default_value = 0.55
     tree.links.new(layers.outputs["Image"], bloom.inputs["Image"])
-    last = bloom
-    if tier["streaks"]:
-        star = tree.nodes.new("CompositorNodeGlare")
-        star.inputs["Type"].default_value = "Streaks"
-        star.inputs["Threshold"].default_value = 9
-        star.inputs["Streaks"].default_value = 2
-        star.inputs["Fade"].default_value = 0.92
-        star.inputs["Strength"].default_value = 0.12
-        tree.links.new(bloom.outputs["Image"], star.inputs["Image"])
-        last = star
+    star = tree.nodes.new("CompositorNodeGlare")
+    star.inputs["Type"].default_value = "Streaks"
+    star.inputs["Threshold"].default_value = 9
+    star.inputs["Streaks"].default_value = 2
+    star.inputs["Fade"].default_value = 0.92
+    for frame in ALL_FRAMES:
+        key_value(star.inputs["Strength"], frame, streak_strength(rarity, seconds_at(frame)))
+    tree.links.new(bloom.outputs["Image"], star.inputs["Image"])
     out = tree.nodes.new("NodeGroupOutput")
-    tree.links.new(last.outputs["Image"], out.inputs[0])
+    tree.links.new(star.outputs["Image"], out.inputs[0])
     scene.compositing_node_group = tree
 
 
 # --- track export ---------------------------------------------------------
 
 
-def write_track(scene, camera, card, path):
+def write_track(scene, camera, card, rarity, path):
     """Everything the bot needs to draw over the clip. Per frame: the label
     box and the whole card on screen (corners top-left, top-right,
     bottom-right, bottom-left, in output pixels), how squarely the face points
     at the camera, the sweep position, and the label opacity. Once: when the
-    card lands, and the label box in card UVs (left, top, right, bottom; v runs
-    up) for matching the sweep."""
+    card lands, when the rank letter hits it, and the label box in card UVs
+    (left, top, right, bottom; v runs up) for matching the sweep."""
     left, bottom, right, top = LABEL_BOX
     face_y = -CARD_T / 2 - 0.002
     w, h = CARD_W / 2, CARD_H / 2
@@ -1712,7 +2054,7 @@ def write_track(scene, camera, card, path):
         frames.append({"q": quad(matrix, left, bottom, right, top), "c": quad(matrix, -w, -h, w, h),
                        "f": round(facing, 4), "s": round(sweep_at(s), 4), "a": round(label_opacity(s), 4)})
     track = {
-        "width": WIDTH, "height": HEIGHT, "fps": FPS, "land": LAND,
+        "width": WIDTH, "height": HEIGHT, "fps": FPS, "land": LAND, "rank": RANK_AT[rarity],
         "labelUV": [round((left + w) / CARD_W, 4), round((top + h) / CARD_H, 4),
                     round((right + w) / CARD_W, 4), round((bottom + h) / CARD_H, 4)],
         "frames": frames,
@@ -1735,24 +2077,26 @@ def build(rarity, foil, seed=11):
     build_world(scene)
     build_backdrop(scene)
     build_haze(scene)
-    build_lights(scene, palette, tier)
-    card, _ = build_card(scene, rarity, palette, tier, emblem)
-    animate_card(card)
+    card = build_card(scene, rarity, palette, tier, emblem)
+    build_lights(scene, rarity)
+    animate_card(card, rarity)
     animate_sweeps(card.data.materials[0])
-    build_pack(scene, foil, pack_print)
-    build_scraps(scene, tier, seed)
-    build_burst(scene, palette, tier, seed)
+    build_pack(scene, rarity, foil, pack_print)
+    build_scraps(scene, seed)
+    build_confetti(scene, palette, "Confetti", tier["burst"], LAND, seed + 1)
+    if tier["encore"]:
+        build_confetti(scene, palette, "Encore", tier["encore"], RANK_AT[rarity], seed + 3)
     build_embers(scene, palette, tier, seed)
-    camera = animate_camera(scene)
-    setup_compositor(scene, tier)
+    camera = animate_camera(scene, rarity)
+    setup_compositor(scene, rarity)
     if bpy.context.window is not None:
         bpy.context.window.scene = scene
     return scene, camera, card
 
 
-def render(scene, camera, card, out_dir, only_frames=None, percent=100, missing=False):
+def render(scene, camera, card, rarity, out_dir, only_frames=None, percent=100, missing=False):
     os.makedirs(out_dir, exist_ok=True)
-    write_track(scene, camera, card, os.path.join(out_dir, "track.json"))
+    write_track(scene, camera, card, rarity, os.path.join(out_dir, "track.json"))
     if only_frames == []:
         return
     scene.render.resolution_percentage = percent
@@ -1786,7 +2130,7 @@ def main():
     scene, camera, card = build(args.rarity, foil, args.seed)
     if not args.track_only:
         use_device(scene, args.device)
-    render(scene, camera, card, args.out, only, args.percent, args.missing)
+    render(scene, camera, card, args.rarity, args.out, only, args.percent, args.missing)
 
 
 if __name__ == "__main__" and bpy.app.background:

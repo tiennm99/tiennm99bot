@@ -8,12 +8,14 @@ import (
 
 // track is what scripts/blender/gacha-pack.py writes beside each clip: where
 // the card is on every frame, so the label can be drawn onto it, and when it
-// lands, so the flash lines up with the clip.
+// lands and is stamped with its rank, so the flashes line up with the clip.
 type track struct {
 	Width  int     `json:"width"`
 	Height int     `json:"height"`
 	FPS    int     `json:"fps"`
 	Land   float64 `json:"land"`
+	// Rank is when the rank letter hits the card.
+	Rank float64 `json:"rank"`
 	// LabelUV is the label box in card UVs: left, top, right, bottom, with v
 	// running up the card. The face's shine sweep is laid out in these UVs.
 	LabelUV [4]float64   `json:"labelUV"`
@@ -55,13 +57,28 @@ func parseTrack(rarity int) (*track, error) {
 	if err != nil {
 		return nil, fmt.Errorf("cardpack: track %d: %w", rarity, err)
 	}
-	var t track
-	if err := json.Unmarshal(data, &t); err != nil {
+	t, err := decodeTrack(data)
+	if err != nil {
 		return nil, fmt.Errorf("cardpack: track %d: %w", rarity, err)
 	}
+	return t, nil
+}
+
+// decodeTrack parses a track and checks that it belongs to a clip this package
+// can draw on.
+func decodeTrack(data []byte) (*track, error) {
+	var t track
+	if err := json.Unmarshal(data, &t); err != nil {
+		return nil, err
+	}
 	if t.Width != Width || t.Height != Height || t.FPS != FPS || len(t.Frames) != frameCount {
-		return nil, fmt.Errorf("cardpack: track %d is %dx%d at %dfps with %d frames, want %dx%d at %dfps with %d",
-			rarity, t.Width, t.Height, t.FPS, len(t.Frames), Width, Height, FPS, frameCount)
+		return nil, fmt.Errorf("%dx%d at %dfps with %d frames, want %dx%d at %dfps with %d",
+			t.Width, t.Height, t.FPS, len(t.Frames), Width, Height, FPS, frameCount)
+	}
+	// A track without a rank, from an older clip, decodes it as 0.
+	if !(0 < t.Land && t.Land < t.Rank && t.Rank < DurationSeconds-1) {
+		return nil, fmt.Errorf("the card lands at %vs and its rank at %vs, want them in that order and before %ds",
+			t.Land, t.Rank, DurationSeconds-1)
 	}
 	return &t, nil
 }
